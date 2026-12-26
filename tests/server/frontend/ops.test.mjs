@@ -477,6 +477,9 @@ test("the approval page puts agent decisions first and separates them from the o
   assert.match(body, /<h1>Toàn bộ<\/h1>/);
   assert.equal(body.match(/<form/g).length, 1);
   assert.doesNotMatch(body.slice(body.indexOf("<form"), body.indexOf("</form")), /type="button"/); // The input handler toggles the form's first button.
+  const readonly = String(actionContent({ ...pending, writable: false }, [], new Map([["confirm-c", "duyệt"]]), "", "", null, {}, { trace, text: "# Toàn bộ" }));
+  assert.match(readonly, /Chỉ xem[\s\S]*--runtime-root[\s\S]*Cần xem kỹ \(2\)[\s\S]*Hỏi 2[\s\S]*<h1>Toàn bộ<\/h1>/);
+  assert.doesNotMatch(readonly, /<form|<input|type="submit"/);
   const failed = String(actionContent(pending, [], new Map([["confirm-c", "duyệt"]]), "", "", null, {}, { trace: null, text: null }));
   assert.match(failed, /Không đọc được bản cần duyệt[\s\S]*path=artifacts%2Ftrace.json[\s\S]*class="primary" >Duyệt/);
 });
