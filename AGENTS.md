@@ -3,10 +3,9 @@
 Khi làm việc trong repo này, nói tiếng Việt với chủ dự án, tự xưng là "em" và gọi người dùng là "anh". Giải thích bằng
 tiếng Việt đơn giản.
 
-Đọc mục "Việc đang làm" trước. Bản trước khi viết gọn: `docs/archive/AGENTS-harness-2026-12-15.md` (diễn biến đợt sắp
-xếp lại B1–B10, khai tử H-API theo từng commit) và `docs/archive/AGENTS-harness-2026-12-13.md` (N6, r4, r5, báo cáo UC4,
-quyết định cũ); bằng chứng và số đo ở `docs/`. Sau mỗi phiên làm việc, cập nhật mục "Việc đang làm" của file này, và mục
-"Session Handoff: SDLC_Harness" của `../Niko_Agent/AGENTS.md` khi trạng thái chung đổi.
+Đọc `docs/viec-dang-lam.md` trước khi bắt đầu và cập nhật file đó sau mỗi phiên. Khi trạng thái chung đổi, cập nhật cả mục
+"Session Handoff: SDLC_Harness" của `../Niko_Agent/AGENTS.md`. Không ghi tiến độ, ghi chú báo cáo hay thông tin cá nhân
+vào file này vì repo công khai. Các bản cũ ở `docs/archive/AGENTS-harness-*.md`, bằng chứng và số đo ở `docs/`.
 
 ## Repo này là gì
 
@@ -35,96 +34,12 @@ UC text
     -> S6 báo cáo -> checkpoint cuối -> hoc_execution_approved
 ```
 
-## Việc đang làm (cập nhật 15-12-2026)
+## Việc đang làm
 
-**Sắp xếp lại mã nguồn B1–B10 (13–15-12): xong.** Owner chốt dừng ở B10. Plan và kết quả từng bước:
-`docs/maintenance/2026-12-14-package-layout-plan.md`; brief giao Codex: `docs/maintenance/codex-tools/task-*.md`.
+Ghi chú tiến độ là tài liệu local, không commit:
 
-- B1–B9 đã vào `main` (PR #9, PR #10; `main` ở `8641b24`). B10 (xếp `tests/` theo package và phase, README cây thư
-  mục) commit `b5c3c0f`, PR #11 đã merge vào `main` (15-12).
-- Bộ đầy đủ trên B10 (15-12, ngoài sandbox): 1.313 qua, 5 bỏ qua, 0 hỏng (36 phút 32 giây); danh sách 1.318 test giống
-  hệt trước B10.
-
-**Làm tiếp: trang ops** (sau B10, trước Niko). Plan `docs/maintenance/2026-12-15-ops-plan.md` (thay plan 01-12, giữ
-quyết định cũ), lát O0–O7; O0 là bản kê phiên bản (commit Harness, cấu hình, prompt) ghim vào run. Owner chốt 15-12:
-prompt sửa lưu trong runtime, có phiên bản, có nút xuất ra repo; điểm AC chỉ cho run bật luồng nghiệm thu; chi phí chỉ
-token + phút, chia theo model (lấy từ sự kiện `codex_call_completed` trong `events.jsonl`). Anh duyệt plan 16-12.
-  O0 chia hai: O0a bản kê phiên bản + ghim prompt Phase 1–3 (brief `docs/maintenance/codex-tools/task-o0a-run-manifest.md`,
-  prompt `prompt-o0a.txt`), O0b kho prompt sửa. Nhánh `feature/ops-o0` (từ `main` `1d7d278`).
-
-**Niko:** commit `5436304` (15-12, chưa push, nhánh `feature/niko-harness-memory-ops`; trước đó `54a693c` cũng chưa
-push): test `tests/test_sdlc_api_process_integration.py` chạy `-m sdlc_server` và **skip cả lớp** vì không còn LLM fake
-(`start` sẽ gọi Codex thật) và test còn mô tả luồng H-API. Viết lại khi đưa H-OC sang Niko.
-
-**Phiên Codex TUI đang dùng (16-12):** cửa sổ handle `198030` (tab "SDLC_Harness"), rollout
-`~/.codex/sessions/2026/12/16/rollout-2026-12-16T07-55-25-01a27c58-d27c-7aa1-8ce3-9e9757f028e6.jsonl`.
-
-**O0 (16-12):** O0a commit `864c9c8` (bản kê phiên bản mỗi phase, prompt Phase 1–3 ghim theo run; `clean_check.sh` xanh
-98 test), O0b commit `b41d6b6` (kho prompt sửa có phiên bản cạnh cấu hình runtime; 108 test qua). Đã push, PR #12
-vào `main` chờ anh merge (bộ đầy đủ 16-12: 1.326 qua, 5 bỏ qua, 0 hỏng). Chứng minh bằng run thật
-`.runtime/conduit-uc4-o0-r1` (run `run_20261216_020737_47a47ad6`, dừng khi Reviewer đã nhận draft Phase 1; chỉ làm bằng
-chứng): bản kê đúng, lượt draft và review nhận nguyên văn prompt đã ghim. Bản kê Phase 2–4, restart,
-`prompt_version_stale`, export: chỉ test fake che.
-
-**O1 (16-12), nhánh `feature/ops-o1` (tách từ `feature/ops-o0`), chưa push:** trang ops mới chỉ đọc ở `/ops` (trang cũ
-`/` giữ tới O7). Cách bật server và xem trang: README mục "HTTP API và Niko".
-- O1a `a8a65a5`: read model `application/hoc_read.py`, cấu hình `SDLC_OPS_RUNTIME_ROOTS`, route `ops/roots|runs`,
-  `runs/{id}/hoc|cost|manifest|files`, `hoc/journal|turns`.
-- O1b `43958a3`: khung trang, Runs, tiêu đề run, tab Tổng quan, Chi phí, Nhật ký, Lượt, Phiên bản, File.
-- O1c `91e75e5`: tab Requirement, Design, Plan, Artifact (Markdown render có escape, nhóm phiên bản, so hai bản, dấu
-  khóa checkpoint, tải bản gốc); route `hoc/phases/<phase>`, `hoc/diff`. Người dẫn sửa thêm: diff từng bị cắt ở 4.000
-  ký tự (lỗi của brief), nay giới hạn bằng giới hạn đọc file (5 MiB).
-- Kiểm mỗi lát: `clean_check.sh tests/server tests/application tests/test_import_contracts.py` (114 test ở O1c),
-  `o1c_smoke.py` (server thật trên r4, N6, o0-r1), chụp màn hình bằng `node docs/maintenance/codex-tools/ops_shots.cjs
-  <base> <token> <thư mục>` (Playwright trong `node_modules` của Conduit). Brief: `task-o1a|o1b|o1c-*.md`.
-- **Làm tiếp: O1d** tab Thực thi theo stage (S0–S2, S3, S4, S5, SQ, SA, SU, S6; plan 01-12 mục 2 bảng "Tab con của
-  Thực thi"), rồi push `feature/ops-o0` + `feature/ops-o1` (hỏi anh; bộ đầy đủ một lần trước push) và O2 Cấu hình.
-  Việc nhỏ ghi lại: khung so hai bản ở tab Artifact nằm dưới bài Markdown dài (nên đưa lên trên hoặc ẩn bài khi so);
-  cột run id/trạng thái ở bảng Runs ngắt dòng giữa chữ; header `hoc` của N6 nặng 76 KB và được hỏi lại 5 giây một lần
-  khi run chạy (danh sách artifact theo phase nằm trong header).
-
-**Báo cáo UC4 (A1, A2, H-OC).** Chờ anh xem bộ slide và góp ý.
-
-- Điểm trên 29 AC: A1 24, A2 28, H-OC sau S5 (`070694b`) 29. Báo cáo chi tiết `docs/evaluation/UC4-arms-comparison.md`
-  (mục 6.2 tiêu chí, mục 9 A1–A2, mục 10 A2–H-OC); bằng chứng `docs/evaluation/UC4/` (chấm lại ở `score-audit/`).
-  Anh chốt 10-12: I1 của H-OC tính 3/3 vì mã 400 khớp câu trả lời anh chọn ở Q-23. Báo cáo Markdown chưa có số bẫy
-  8/9/9.
-- File Excel là bằng chứng (anh chốt 12-12): `docs/evaluation/UC4-arms-comparison.xlsx`. Tạo lại: sửa dữ liệu trong
-  `docs/evaluation/UC4/build_uc4_xlsx.py`, chạy `python docs/evaluation/UC4/build_uc4_xlsx.py
-  docs/evaluation/UC4-arms-comparison.xlsx`, mở bằng Excel để tính lại công thức. Anh có sửa tay file (bảng hai cặp ở
-  Tổng quan): so với file hiện tại trước khi tạo lại.
-- Slide: artifact “So sánh A1, A2 và H-OC trên UC4”, https://claude.ai/artifact/BbgWeBbvtSCgR2mRtXxPMq, 30 trang, dàn
-  bài `docs/evaluation/UC4-slide-outline.md`, ghi chú người trình bày trong từng slide. Anh có sửa tay trên trang:
-  trước khi đăng lại phải so với bản trên trang.
-- Bản vẽ cho báo cáo đồ án (draw.io, khổ 1920×1080, bảng màu của slide anh): kiến trúc
-  `../slide/SDLC_Harness_Kien_Truc.drawio` (agent ở giữa, Harness bao quanh, tầng lưu trữ riêng; anh đã sửa tay) và
-  luồng `../slide/SDLC_Harness_Luong.drawio` (4 làn theo vai, 4 phase, 5 điểm duyệt). Sửa tiếp trên file `.drawio`,
-  không tạo lại từ script; xuất PNG bằng `"/c/Program Files/draw.io/draw.io.exe" -x -f png -s 1.25 -o <png> <drawio>`.
-
-**Run đang dừng (chỉ chạy tiếp khi anh yêu cầu).**
-
-- **N6:** `.runtime/conduit-uc4-hoc-r6-retry2`, run `run_20261204_070928_39733d38`, dừng ở journal v251 sau S5, code
-  `070694b`, luồng nghiệm thu `waiting_sa` ở `0f088fc`. Tiếp bằng `continue-run`, theo dõi bằng `watch_execution.py
-  <dòng>` trong runtime. Diễn biến và phát hiện: `docs/evaluation/UC4/H-OC-r6/phase1-and-findings.md`. Sắp xếp lại code
-  không đổi chuỗi lưu trong state/artifact/journal; launcher trong `audit/` của run cũ giữ đường dẫn module cũ (không
-  chạy lại), launcher đang dùng được sinh lại mỗi lượt, nên N6 chạy tiếp được.
-- Run thử Phase 2 `run_20261208_160044_86479300` (`.runtime/uc4-design-blocking-r2`) ở `waiting_design_approval`.
-- r4 (`.runtime/conduit-uc4-hoc-r4`) và r5 (`.runtime/conduit-uc4-hoc-r5`) đã đóng, chỉ làm bằng chứng; không chạy
-  tiếp, không duyệt. Phát hiện P1–P48 của r5: `docs/evaluation/UC4/H-OC-r5/phase1-and-findings.md`.
-- Bản sao đã chấm của A1/A2: `D:\eval-uc4\uc4-a1-full-r1`, `D:\eval-uc4\uc4-a2-full-r1`.
-
-**Việc treo (anh chốt để sau).**
-
-- Lệnh `restart-design` cho H-OC (brief nháp `docs/maintenance/codex-tools/task-r3-1b-hoc-restart-design.md`, chưa giao).
-- Đưa trạng thái và action H-OC sang Niko (sau trang ops).
-- Ý tưởng, làm sau trang ops: ba kiểu luồng theo độ khó (đầy đủ, review cuối, một lượt;
-  `docs/maintenance/2026-12-15-adaptive-route-idea.md`); giai đoạn đầu xác định stack của repo đích
-  (`docs/maintenance/2026-12-15-stack-onboarding-idea.md`).
-- Không tách `storage/` và `repo_context/` thành package riêng (owner 15-12; lý do và cách làm nếu cần ở plan package
-  mục 5).
-- P5 niêm phong test ẩn (agent Codex đọc được khắp máy); P28 cách chia nhóm khi các unit dùng chung file đăng ký route.
-- Chưa rà prompt Phase 1: Requirement của H-OC trên UC4 có 23 câu hỏi và nghĩa vụ tự suy ra, cũng là nguồn làm Design
-  phình.
+- `docs/viec-dang-lam.md`: điểm dừng, việc tiếp theo, run đang dừng, lỗi đã biết, việc treo. Đọc trước khi bắt đầu.
+- `docs/bao-cao.md`: ghi chú viết báo cáo và quy ước viết. Đọc khi sửa `../bao_cao`.
 
 ## Quy tắc của owner
 
@@ -137,6 +52,10 @@ chứng): bản kê đúng, lượt draft và review nhận nguyên văn prompt 
   đường dùng chung và owner muốn, hoặc một lần trước push. Không chạy hai lượt test cùng lúc, kể cả khi một run nền
   hay Codex đang chạy test. Codex chạy lệnh dưới user sandbox `CodexSandboxOffline`, test chậm 2–4 lần: giao Codex chỉ
   chạy test phủ phần sửa.
+- **Lượt test dài** (ước trên 10 phút theo thời gian từng test của lần chạy trước: bộ đầy đủ, `clean_check.sh` có
+  `tests/execution`, `test_flow_late`, …): người dẫn không tự chạy mà gửi anh lệnh (Git Bash và PowerShell, kèm
+  `--durations=25 --junitxml=<file>`) để anh chạy riêng, rồi đọc kết quả anh báo lại (owner 17-12: cùng bộ đầy đủ chạy
+  qua công cụ Bash của người dẫn mất 51 phút rồi quá 1 tiếng 36 phút, anh tự chạy mất 34 phút).
 - **Run thật:** đọc kết quả từng bước trước bước sau; gặp lỗi đầu vào/đầu ra của Harness thì dừng và báo owner kèm số
   dòng và cách sửa chung. Không bao giờ duyệt checkpoint thay owner; chỉ duyệt khi owner nói rõ "duyệt".
 - **Lỗi của agent:** nếu gate hoặc reviewer bắt được thì để Harness xử lý; nếu không bắt được thì đó là lỗi Harness: báo
@@ -237,12 +156,15 @@ python -m sdlc_harness.cli <action> --run-id $R --runtime-root "$SDLC_RUNTIME_RO
 
 ## Bẫy trên Windows
 
+- Claude Code ở auto mode kèm hook rtk: lệnh Bash bị báo “no verdict” thì gửi lại đúng nguyên văn lệnh trong thông báo, một mình trong một lượt.
 - Heredoc của Git Bash ăn dấu `\`: viết script bằng công cụ Write; sửa file theo byte bằng
   `docs/maintenance/h-oc-phase4-tools/patch_bytes.py`.
 - Repo trộn LF và CRLF (`core.autocrlf=true`): giữ kiểu xuống dòng của từng file; `sed -i` làm mất CRLF.
 - Đường dẫn có dấu tiếng Việt: agent gõ tay dễ sai (2026-12-01 Codex gõ "Д" Cyrillic trong "Dự án", lỗi os 267).
-- `[WinError 5]` thoáng qua khi thay `state.json`: chạy lại lệnh.
-- Không còn test hỏng sẵn. Hai ca hỏng chập chờn: ca 401 trong `tests/server/test_write_api.py` (quanh dòng 315) và
+- `[WinError 5]` khi thay `state.json`: do tiến trình khác (server ops, Defender) đang mở file; từ O6 ghi và đọc tự thử
+  lại (`core/files.py`). Số đo: `docs/maintenance/2026-12-17-winerror5-state-replace.md`.
+- Không còn test hỏng sẵn. Ba ca hỏng chập chờn: ca 401 trong `tests/server/test_write_api.py` (quanh dòng 315),
+  `test_read_api.py::test_stop_route_requires_token_and_cli_lock` (cùng kiểu ngắt kết nối, 2/6 lần trên `0cd9755`) và
   `tests/execution/test_qa.py::test_control_server_serves_browser_slots_behind_its_token` (`WinError 10053`, khoảng 2/8
   lần). `test_timeout_kills_the_grandchild_that_holds_the_pipes` chỉ hỏng trong sandbox Codex.
 - `ln -s` của Git Bash (không có quyền symlink) chép cả thư mục. Bản chép `.runtime` chứa junction trỏ về bản gốc:
@@ -280,7 +202,7 @@ mới phải được xếp tầng trong `_LAYERS`.
 - **`sdlc_sync/`**: đồng bộ checkpoint Jira/Confluence, chỉ hiểu artifact của run H-API cũ (run H-OC nhận
   `sync_not_ready`); server và `python -m sdlc_sync` đăng ký lệnh `sync-run`; `SDLC_SYNC_ENABLED` tắt được.
 - **`sdlc_server/`**: `http.py` (API `/api/v1` cho Niko), `operations/` (hàng đợi operation bền vững), `dashboard/` (trang
-  ops cũ của H-API, viết lại theo plan ops).
+  ops ở `/` và `/ops`).
 - **`tests/`** theo package và phase (`core/`, `profiles/`, …, `requirement/`, `design/`, `plan/`, `execution/`,
   `acceptance/`, `server/`, `sync/`, `workflows/` có `test_intake.py` và `test_fake_chain.py`); gốc chỉ còn
   `test_import_contracts.py` và helper (`_support.py` có `REPO_ROOT`, `FIXTURES`). Marker integration/journey đặt theo
