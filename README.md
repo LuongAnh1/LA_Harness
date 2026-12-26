@@ -256,8 +256,8 @@ Tab **Việc cần làm** hiển thị các thao tác run đang cho phép. Có t
 để duyệt checkpoint, chạy công đoạn kế tiếp bằng **Chạy tiếp**, hoặc chọn commit và ghi lý do để chạy lại QA/UX.
 Bảng thao tác hiển thị trạng thái, PID và liên kết tới log của từng tiến trình.
 
-- Chỉ run thuộc runtime root của server mới thao tác được; run ở root khác chỉ xem. Cách bật server cho một root ở
-  dưới.
+- Chỉ run thuộc runtime root của server mới thao tác được; run ở root khác chỉ xem, kể cả màn duyệt (không có nút
+  Duyệt). Cách bật server cho một root ở dưới.
 - Action dài chạy thành tiến trình riêng. Tắt server thì run vẫn chạy. Khi bật lại, server tiếp tục theo dõi.
   Log nằm ở `runs/<id>/ops_processes/<op>/output.log`.
 - **Dừng sau lượt này** cho lượt Codex đang chạy làm xong và dừng trước lượt kế tiếp. Dùng được cả với run chạy bằng CLI.

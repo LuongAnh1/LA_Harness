@@ -62,17 +62,20 @@ function hero(kicker, title, text, extra = "", tone = "wait") {
   return html`<section class="now now-${tone}"><div><p class="now-kicker">${kicker}</p><h2>${title}</h2><p>${text}</p></div>${extra}</section>`;
 }
 
+const elsewhere = "Lần chạy này nằm ở nơi lưu dữ liệu khác nên chỉ xem được. Muốn thao tác thì bật server với --runtime-root trỏ vào nơi đó.";
+
 function approvalForm(pending, draft, disabled, error, review) {
   const cp = pending.pending_checkpoint;
   const name = "confirm-" + cp.checkpoint_id;
   const value = draft.get(name) ?? "";
   const panels = reviewPanels(pending.run_id, cp, review ?? {});
-  return html`${hero("Cần quyết định", capital(checkpointLabel(cp.type)), "Agent đã làm xong và đang dừng. Harness chỉ đi tiếp khi chủ dự án duyệt.", reviewStatList(reviewStats(cp, review?.trace)))}
+  return html`${hero(pending.writable ? "Cần quyết định" : "Chỉ xem", capital(checkpointLabel(cp.type)),
+    pending.writable ? "Agent đã làm xong và đang dừng. Harness chỉ đi tiếp khi chủ dự án duyệt." : elsewhere, reviewStatList(reviewStats(cp, review?.trace)))}
     ${cp.review_limit_reached ? html`<p class="config-banner warn">Đã đạt giới hạn vòng đánh giá, bản này có thể còn góp ý chưa sửa.</p>` : ""}
     <section class="sheet review">${panelTabs(panels, "review-tab")}${panelBodies(panels)}
-    <form class="submit-bar" data-action="approve_checkpoint"><p><strong>Sau khi duyệt:</strong> ${afterApproval[cp.type] ?? "Harness chạy bước tiếp theo."}</p>
+    ${pending.writable ? html`<form class="submit-bar" data-action="approve_checkpoint"><p><strong>Sau khi duyệt:</strong> ${afterApproval[cp.type] ?? "Harness chạy bước tiếp theo."}</p>
       <output>${error}</output><label for="${name}">Gõ "duyệt" để xác nhận</label><input id="${name}" name="${name}" autocomplete="off" value="${value}">
-      <button type="submit" class="primary" ${disabled || !approvalMatches(value) ? "disabled" : ""}>Duyệt</button></form></section>`;
+      <button type="submit" class="primary" ${disabled || !approvalMatches(value) ? "disabled" : ""}>Duyệt</button></form>` : ""}</section>`;
 }
 
 export function shortArguments(action, draft, reruns = {}) {
@@ -112,14 +115,14 @@ function answerProgress(questions, draft) {
 }
 
 export function actionContent(pending, operations, draft, busy = "", notice = "", error = null, reruns = {}, review = null) {
-  if (!pending.writable) return empty("Lần chạy này nằm ở nơi lưu dữ liệu khác nên chỉ xem được. Muốn thao tác thì bật server với --runtime-root trỏ vào nơi đó.");
   const errorFor = action => error?.action === action ? error.message : "";
   const allowed = pending.allowed_next_actions;
   const cp = pending.pending_checkpoint;
+  const approve = cp?.checkpoint_id && allowed.includes("approve_checkpoint");
+  if (!pending.writable) return html`<section id="owner-actions">${approve ? approvalForm(pending, draft, true, "", review) : empty(elsewhere)}</section>`;
   const questions = cp?.questions;
   const ask = pending.status === "waiting_requirement_clarification" && allowed.includes("answer_markdown_questions") && Array.isArray(questions);
   const missing = ask ? answerSummary(questions, draft).missing : [];
-  const approve = cp?.checkpoint_id && allowed.includes("approve_checkpoint");
   const short = Object.keys(shortActions).filter(a => allowed.includes(a));
   const idle = !ask && !approve && !short.length;
   const closed = pending.status === "cancelled";
@@ -171,13 +174,11 @@ export async function watch(state, receipt, request, refreshRun) {
 }
 
 export async function actionsTab(ctx, header, request, refresh) {
-  if (!header.writable) {
-    ctx.show("content", actionContent(header));
-    return;
-  }
-  const [pending, history] = await Promise.all([ctx.json(ctx.base + "/hoc/pending"), ctx.json(ctx.base + "/operations?limit=10")]);
+  // Operations and rerun commits belong to this server's own runtime root.
+  const [pending, history] = await Promise.all([ctx.json(ctx.base + "/hoc/pending"),
+    header.writable ? ctx.json(ctx.base + "/operations?limit=10") : { operations: [] }]);
   const reruns = Object.fromEntries(await Promise.all(["qa", "ux"]
-    .filter(kind => pending.allowed_next_actions.includes("rerun_" + kind))
+    .filter(kind => header.writable && pending.allowed_next_actions.includes("rerun_" + kind))
     .map(async kind => {
       try {
         return ["rerun_" + kind, await ctx.json(ctx.base + "/hoc/rerun-commits?kind=" + kind)];
@@ -187,7 +188,7 @@ export async function actionsTab(ctx, header, request, refresh) {
       }
     })));
   const cp = pending.pending_checkpoint;
-  const review = pending.writable && cp?.checkpoint_id ? await loadReview(ctx, cp) : null;
+  const review = cp?.checkpoint_id ? await loadReview(ctx, cp) : null;
   ctx.check();
   if (!runStates.has(ctx.id)) runStates.set(ctx.id, { draft: new Map(), notice: "" });
   const state = runStates.get(ctx.id), draft = state.draft;
@@ -204,7 +205,6 @@ export async function actionsTab(ctx, header, request, refresh) {
   if (current && !state.sending) void watch(state, current, request, refreshRun);
   const busy = state.sending || current?.command || state.operation || (header.run_locked ? "một bước của Harness" : "");
   ctx.show("content", actionContent(pending, history.operations, draft, busy, state.notice, state.formError, reruns, review));
-  if (!pending.writable) return;
   const root = document.getElementById("owner-actions");
   const showPanel = key => pickPanel(root, key ?? root.querySelector("[data-panel]")?.dataset.panel);
   showPanel(state.panel);
@@ -215,6 +215,7 @@ export async function actionsTab(ctx, header, request, refresh) {
     const box = root.querySelector(".review");
     if (box.getBoundingClientRect().top < 0) box.scrollIntoView();
   };
+  if (!pending.writable) return;
   function argsFor(action) {
     if (action === "answer_markdown_questions") {
       const { answers, missing } = answerSummary(cp.questions, draft);
