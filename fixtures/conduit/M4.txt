@@ -1,0 +1,12 @@
+Use case name: CountCommentCharacters
+Description: A person writing a comment sees how long the text is.
+Participating Actors:
+- Commenter: a signed-in user who writes a comment on an article.
+Entry conditions: The Commenter is signed in and has opened an article.
+Flow of events User System:
+1. The Commenter types in the comment box.
+2. The system shows the number of characters typed so far below the box and updates it with every change.
+3. The Commenter posts the comment.
+4. The system empties the box and shows 0 again.
+Quality requirements:
+- The count never limits how long a comment may be.

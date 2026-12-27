@@ -195,6 +195,7 @@ class WriteApiTests(unittest.TestCase):
     def test_all_supported_run_actions_map_to_commands_and_overrides(self) -> None:
         cases = [
             ("answer_markdown_questions", {"answers": {"Q-1": "  A  ", "Q-2": ""}}, "answer-markdown-questions"),
+            ("choose_run_setup", {"choice": "default"}, "choose-run-setup"),
             ("approve_checkpoint", {"checkpoint_id": "cp-1"}, "approve-checkpoint"),
             ("continue_run", {}, "continue-run"),
             ("sync_run", {}, "sync-run"),
@@ -220,6 +221,8 @@ class WriteApiTests(unittest.TestCase):
                 command = self.recording_service.commands[-1]
                 self.assertEqual(command.name, expected_command)
                 self.assertEqual(command.arguments["run_id"], "run_actions")
+                if action == "choose_run_setup":
+                    self.assertEqual((command.arguments["choice"], command.arguments["chosen_by"]), ("default", "telegram:owner"))
                 if action == "answer_markdown_questions":
                     self.assertEqual(command.arguments["answers"], arguments["answers"])
                     self.assertEqual(command.arguments["answered_by"], "telegram:owner")

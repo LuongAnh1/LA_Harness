@@ -1,0 +1,12 @@
+Use case name: ShowFavoritedInRed
+Description: A reader recognizes the articles they already favorited by the color of the favorite button.
+Participating Actors:
+- Reader: a signed-in user who reads a list of articles.
+Entry conditions: The Reader is signed in and the list shows at least one article.
+Flow of events User System:
+1. The Reader opens a list of articles.
+2. The system shows the favorite button of each article the Reader favorited in red, and every other favorite button in the color it has today.
+3. The Reader favorites an article.
+4. The system turns the button of that article red.
+Alternative flows:
+A1. The Reader removes a favorite. The system gives the button its former color back.

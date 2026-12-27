@@ -3,7 +3,8 @@
 Refiner viết Markdown từ nguồn đã ghim. Workflow lưu các lượt để dùng lại khi tiếp tục,
 kiểm khung trước review và đối chiếu JSON với tài liệu sau khi áp câu trả lời.
 
-    `run_markdown_requirement` → `_draft` → `_review_loop` → `_questions`
+    `run_markdown_requirement` → `_draft` → [`_propose_setup`: dừng bằng `RunSetupPending`]
+        → `_review_loop` → `_questions`
         → nếu cần owner: dừng bằng `MarkdownQuestionsPending`
         → khi có quyết định: `_apply_answers` → `_review_loop` → `_convert`
 
@@ -19,7 +20,9 @@ import json
 from pathlib import Path
 import re
 from types import SimpleNamespace
+from typing import NoReturn
 
+from ...agents.requirement.run_setup import MAX_ONE_TURN_FILES, presets, proposal_issues, resolve, settings_table
 from ...agents.requirement.source_tools import RequirementSourceCatalog
 from ...agents.requirement.trace import (
     TRACE_SCHEMA_VERSION,
@@ -33,6 +36,7 @@ from ...agents.requirement.trace import (
 from ...core.config import Settings
 from ...core.errors import HarnessError
 from ...events import event_scope, update_current_state
+from ...profiles.registry import DATABASE_SCHEMA_ROOT, get_language_profile, get_project_profile
 from ...workers.answers import LlmCompletion
 from ...workers.phase import phase_worker
 from ...workers.step_review import ReviewableLlmClient
@@ -99,6 +103,15 @@ class MarkdownQuestionsPending(Exception):
         self.questions = questions
         self.artifacts = artifacts
         self.review_limit_reached = review_limit_reached
+
+
+class RunSetupPending(Exception):
+    """Phase 1 waits for the owner to choose how to run, before any review."""
+
+    def __init__(self, checkpoint: dict[str, object], artifacts: dict[str, str]):
+        super().__init__("The run setup waits for the owner.")
+        self.checkpoint = checkpoint
+        self.artifacts = artifacts
 
 
 def label_mismatches(markdown: str, trace: dict[str, object]) -> list[str]:
@@ -339,6 +352,12 @@ def _trace_file_issues(raw_text: str, data: dict, repo_file_exists: Callable[[st
     ))
 
 
+def _question_heading(ident: str, rest: str, block: str) -> dict[str, object]:
+    lines = [line.strip() for line in block.splitlines()[1:] if line.strip()]
+    return {"id": ident, "title": rest.strip().strip("*_` ").strip(),
+            "question": next((line for line in lines if not line.startswith(("-", "#"))), None)}
+
+
 def agent_decisions(
     markdown: str, questions: list[dict[str, object]],
 ) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
@@ -349,13 +368,10 @@ def agent_decisions(
     for ident, (rest, block) in definition_blocks(markdown).items():
         if not ident.startswith("Q-") or ident in asked:
             continue
-        lines = [line.strip() for line in block.splitlines()[1:] if line.strip()]
         answer = (block_field(block, "Answer") or "").strip()
         decided.append(
             {
-                "id": ident,
-                "title": rest.strip().strip("*_` ").strip(),
-                "question": next((line for line in lines if not line.startswith(("-", "#"))), None),
+                **_question_heading(ident, rest, block),
                 "proposed_disposition": AGENT_DECIDED,
                 "answer": answer,
                 "reason": block_field(block, "Reason"),
@@ -443,12 +459,16 @@ def run_markdown_requirement(
     catalog: RequirementSourceCatalog,
     step_review: dict[str, object],
     phase_worker_config: dict[str, str] | None = None,
+    setup_default: dict[str, object] | None = None,
 ) -> MarkdownRequirementResult:
+    """`setup_default` holds the current configuration while the owner still has to choose how to run."""
+
     with event_scope(runtime_root=store.runtime_root, command="requirement-markdown", run_id=run_id):
         update_current_state(phase="requirement_drafting", status="requirement_drafting")
         flow = _MarkdownFlow(
             settings=settings, store=store, run_id=run_id, source=source,
             catalog=catalog, step_review=step_review, phase_worker_config=phase_worker_config,
+            setup_default=setup_default,
         )
         write_phase_manifest(store, settings, run_id, "requirement", models=phase_worker_config or {},
                              started_mid_phase=store.artifact_path(run_id, FLOW_RECORD).exists())
@@ -466,8 +486,10 @@ class _MarkdownFlow:
         catalog: RequirementSourceCatalog,
         step_review: dict[str, object],
         phase_worker_config: dict[str, str] | None,
+        setup_default: dict[str, object] | None = None,
     ):
         self.store, self.run_id = store, run_id
+        self.setup_default, self.project_profile_id = setup_default, settings.project_profile_id
         self.worker = phase_worker(settings, run_id=run_id, pin=phase_worker_config)
         # The Reviewer judges the Refiner's work, so it runs on the stronger evaluation model.
         self.review_worker = phase_worker(settings, run_id=run_id, pin=phase_worker_config, reviewer=True)
@@ -488,6 +510,8 @@ class _MarkdownFlow:
         draft_checks = {"source": self.source_text}
         if not rounds:
             self._draft(draft_ref, draft_checks)
+        if self.setup_default is not None:
+            self._propose_setup(rounds, draft_ref, draft_checks)
         review_limit_reached = {}
         draft_limit = self._review_loop(_DRAFT_STAGE, rounds, source_ref, draft_ref, draft_checks)
         if draft_limit:
@@ -538,6 +562,49 @@ class _MarkdownFlow:
             trace=trace, markdown_artifact=final_artifact, artifacts=artifacts, review_limit_reached=review_limit_reached,
         )
 
+    def _propose_setup(self, rounds: list[dict[str, object]], draft_ref: str, check_input: dict) -> NoReturn:
+        """Ask the Refiner how to run this use case, then stop for the owner's choice."""
+
+        current = self._settle_frame(_DRAFT_STAGE, rounds, draft_ref, check_input)
+        project = get_project_profile(self.project_profile_id)
+        route_presets = presets(self.setup_default)
+        prompt = (
+            self._template("requirement_run_setup.md")
+            .replace("{{DRAFT_REF}}", draft_ref)
+            .replace("{{SETTINGS}}", settings_table(route_presets))
+            .replace("{{MAX_FILES}}", str(MAX_ONE_TURN_FILES))
+            .replace("{{SCHEMA_ROOT}}", DATABASE_SCHEMA_ROOT)
+        )
+        issues: list[str] = []
+        try:
+            self._json_file(
+                key="run_setup", prefix="requirement-run-setup", label="Requirement Refiner run setup",
+                file_prefix="run-setup", artifact_stem="requirement_run_setup", first_prompt=prompt, draft_ref=draft_ref,
+                checker=proposal_issues, error_code="run_setup_invalid", check_input={
+                    "presets": route_presets, "schema_root": DATABASE_SCHEMA_ROOT,
+                    "test_suffixes": list(get_language_profile(project.language_profile_id).test_suffixes),
+                },
+            )
+        except HarnessError as exc:
+            if exc.error_code != "run_setup_invalid":
+                raise
+            issues = self.record["run_setup"]["attempts"][-1]["issues"]  # The owner still chooses, without a proposal.
+        artifact = str(self.record["run_setup"]["attempts"][-1]["artifact"])
+        proposal = None if issues else json.loads(self._artifact_text(artifact))
+        draft = str(current["markdown_artifact"])
+        raise RunSetupPending(
+            {
+                "checkpoint": "run_setup",
+                "proposal": proposal and {**proposal, "setup": resolve(proposal, route_presets)},
+                "proposal_issues": issues,
+                "default": {"route": "full", "values": route_presets["full"]},
+                "questions": [_question_heading(ident, rest, block) for ident, (rest, block)
+                              in definition_blocks(self._artifact_text(draft)).items() if ident.startswith("Q-")],
+            },
+            {"requirement_markdown_flow": self.store.relative(self.record_path), "requirement_markdown_draft": draft,
+             "requirement_run_setup": artifact},
+        )
+
     # Markdown rounds -------------------------------------------------------------------------------------------
 
     def _draft(self, draft_ref: str, check_input: dict) -> None:
@@ -558,6 +625,32 @@ class _MarkdownFlow:
         self._reviewed("requirement-markdown-draft", "Requirement Refiner Markdown draft", prompt, call)
         self._add_round(_DRAFT_STAGE, self.record["rounds"], 1, "draft", draft_ref)
 
+    def _settle_frame(
+        self, stage: _Stage, rounds: list[dict[str, object]], draft_ref: str, check_input: dict,
+    ) -> dict[str, object]:
+        """Return the last round once it passes the machine frame check, after at most FRAME_REPAIR_LIMIT fixes."""
+
+        while True:
+            current = rounds[-1]
+            if "frame_issues" not in current:
+                text = self._artifact_text(str(current["markdown_artifact"]))
+                current["frame_issues"] = _draft_issues(text, check_input, self.worker.repo_file_checker())
+                self._write_record()
+            if not current["frame_issues"]:
+                return current
+            fixes = 0
+            for item in reversed(rounds):
+                if item.get("kind") != "frame_fix":
+                    break
+                fixes += 1
+            if fixes >= FRAME_REPAIR_LIMIT:
+                raise HarnessError(
+                    "requirement_frame_invalid",
+                    "The requirements still break the frame after format fixes: " + "; ".join(current["frame_issues"]),
+                    run_id=self.run_id,
+                )
+            self._fix_frame(stage, rounds, current, draft_ref, check_input)
+
     def _review_loop(
         self,
         stage: _Stage,
@@ -569,25 +662,7 @@ class _MarkdownFlow:
         """Review until acceptance or the last mechanically checked revision."""
 
         while True:
-            current = rounds[-1]
-            if "frame_issues" not in current:
-                text = self._artifact_text(str(current["markdown_artifact"]))
-                current["frame_issues"] = _draft_issues(text, check_input, self.worker.repo_file_checker())
-                self._write_record()
-            if current["frame_issues"]:
-                fixes = 0
-                for item in reversed(rounds):
-                    if item.get("kind") != "frame_fix":
-                        break
-                    fixes += 1
-                if fixes >= FRAME_REPAIR_LIMIT:
-                    raise HarnessError(
-                        "requirement_frame_invalid",
-                        "The requirements still break the frame after format fixes: " + "; ".join(current["frame_issues"]),
-                        run_id=self.run_id,
-                    )
-                self._fix_frame(stage, rounds, current, draft_ref, check_input)
-                continue
+            current = self._settle_frame(stage, rounds, draft_ref, check_input)
             revisions = sum(item.get("kind") == "revise" for item in rounds)
             review = current.get("review")
             if not review and revisions < REVIEW_REPAIR_LIMIT:

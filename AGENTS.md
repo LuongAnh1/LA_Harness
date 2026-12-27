@@ -19,7 +19,7 @@ vào file này vì repo công khai. Các bản cũ ở `docs/archive/AGENTS-harn
 
 ```text
 UC text
- -> Phase 1 Requirement (markdown_first_v3): draft -> frame check -> review -> owner trả lời câu chặn một lượt
+ -> Phase 1 Requirement (markdown_first_v3): draft -> frame check -> agent đề xuất cách chạy, owner chọn -> review -> owner trả lời câu chặn một lượt
     -> answered review -> requirement_trace_v1 -> checkpoint
  -> Phase 2 Design (design_markdown_v1): unit U-n (Files, Serves, Uses), DD-n -> review B' song song, Designer chỉ
     nhận finding blocking -> <= 2 revise -> checkpoint
@@ -138,7 +138,8 @@ python -m sdlc_harness.cli <action> --run-id $R --runtime-root "$SDLC_RUNTIME_RO
   bỏ các khóa `SDLC_PHASE1_OPENCODE_*` (thừa, được bỏ qua), rồi `python -m sdlc_harness.cli start-or-get-run --dataset
   conduit --use-case <UC> --requested-by owner --sync-mode mock --runtime-root <root>`. Kiểm cổng Postgres theo run với
   `netsh interface ipv4 show excludedportrange protocol=tcp`.
-- Owner action H-OC: `answer-markdown-questions --answered-by owner --answer Q-n=...` (câu bỏ trống lấy phương án đề
+- Owner action H-OC: `choose-run-setup --choice proposal|default --chosen-by owner` (sau bản nháp Requirement; hiện chỉ
+  chạy được kiểu đầy đủ), `answer-markdown-questions --answered-by owner --answer Q-n=...` (câu bỏ trống lấy phương án đề
   xuất), `approve-checkpoint --checkpoint-id` (chỉ khi owner nói "duyệt"), `continue-run`, `rerun-qa [--from-commit]`,
   `rerun-qa-review`, `rerun-ux [--from-commit]`, `resume-execution`, `adjust-budget --budget-id
   hoc_qa_repairs|hoc_integration_repairs|hoc_ux_repairs --limit N`, `restart-execution`, `restart-plan`,

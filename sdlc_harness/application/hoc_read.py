@@ -232,7 +232,8 @@ def _preview(run):
 
 # First heading of the prompt a turn was sent -> the step it does. Edited prompts may lose it: the page then names the role.
 _STEPS = {
-    "Write the requirements": "requirement_draft", "Review the requirements": "requirement_review",
+    "Write the requirements": "requirement_draft", "Propose how to run this use case": "requirement_run_setup",
+    "Review the requirements": "requirement_review",
     "Revise the requirements": "requirement_revise", "Write the open questions file": "requirement_questions",
     "Apply the answers": "requirement_answers", "Review the answered requirements": "requirement_answer_review",
     "Revise the answered requirements": "requirement_answer_revise",
@@ -278,7 +279,7 @@ def _turn_output(run, turn, turns):
     flow = _json(run, "artifacts/requirement_markdown_flow_v1.json", {})
     rounds = [*flow.get("rounds", []), *flow.get("answered_rounds", [])]
     named = {(r.get("review") or {}).get("feedback_ref"): r["review"].get("feedback_artifact") for r in rounds if r.get("review")}
-    for record in (flow.get("questions"), flow.get("conversion")):
+    for record in (flow.get("run_setup"), flow.get("questions"), flow.get("conversion")):
         named.update((a.get("json_ref"), a.get("artifact")) for a in (record or {}).get("attempts", []))
     found = named.get(answer) if answer else None
     if not found and turn["role"] == "phase-refiner" and answer.endswith(".md"):

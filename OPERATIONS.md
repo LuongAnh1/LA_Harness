@@ -181,6 +181,7 @@ Mọi lệnh dưới đây nhận `--run-id <run> --runtime-root "$SDLC_RUNTIME_
 
 | Bước | Lệnh |
 | --- | --- |
+| Chọn cách chạy sau bản nháp Requirement | `choose-run-setup --choice proposal\|default --chosen-by owner` (hiện chỉ chạy được kiểu đầy đủ) |
 | Trả lời câu hỏi Phase 1 | `answer-markdown-questions --answered-by owner --answer Q-1=... [--answer Q-2=...]` (câu bỏ trống lấy phương án đề xuất) |
 | Mỗi checkpoint | `approve-checkpoint --checkpoint-id <id>` |
 | Chạy tiếp | `continue-run` (mỗi lệnh chạy một công đoạn, cũng là lối tiếp tục của run đang dở) |

@@ -1,5 +1,5 @@
 import { empty, fileLink, href, html, number, panelBodies, panelTabs, pickPanel, previewOf, table, time } from "./format.js";
-import { budgetLabel, checkpointLabel, commandLabel, operationLabel, statusLabel } from "./labels.js";
+import { budgetLabel, checkpointLabel, commandLabel, operationLabel, routeLabel, signLabel, statusLabel } from "./labels.js";
 import { loadReview, reviewPanels, reviewStatList, reviewStats } from "./review.js";
 
 const afterApproval = {
@@ -19,6 +19,7 @@ const shortActions = {
   rerun_qa_review: "Chấm lại vòng kiểm thử cuối. Gọi agent thật.",
   adjust_budget: "Đặt giới hạn mới cho số lần sửa đã chọn.",
 };
+const setupNote = "Chạy theo mặc định: đầy đủ các bước, như cấu hình hiện tại. Gọi agent thật.";
 const budgets = ["hoc_qa_repairs", "hoc_integration_repairs", "hoc_ux_repairs"];
 const runStates = new Map();
 const active = op => ["queued", "running"].includes(op.operation_status);
@@ -78,6 +79,18 @@ function approvalForm(pending, draft, disabled, error, review) {
       <button type="submit" class="primary" ${disabled || !approvalMatches(value) ? "disabled" : ""}>Duyệt</button></form>` : ""}</section>`;
 }
 
+// The other routes cannot run yet, so the page shows the proposal and offers only the default.
+function setupForm(cp, disabled, error) {
+  const p = cp.proposal;
+  return html`${hero("Cần quyết định", "Chọn cách chạy", p ? `Agent đề xuất: ${routeLabel(p.route)}. ${p.why}`
+    : "Agent không đưa ra được đề xuất hợp lệ, nên chỉ còn cách chạy mặc định.")}
+    <section class="sheet">${p ? table("Dấu hiệu agent đã xét", ["Dấu hiệu", "Mức", "Vì sao", "File"],
+      Object.entries(p.signs).map(([name, s]) => [signLabel(name), routeLabel(s.level), s.why, s.files.join(", ") || "—"])) : ""}
+      ${cp.questions.length ? html`<h3>Câu hỏi còn mở trong bản nháp</h3><ul>${cp.questions.map(q => html`<li>${q.question ?? q.title}</li>`)}</ul>` : ""}
+      <form class="submit-bar" data-action="choose_run_setup"><p>${setupNote}</p><output>${error}</output>
+      <button type="submit" class="primary" ${disabled ? "disabled" : ""}>Chạy theo mặc định</button></form></section>`;
+}
+
 export function shortArguments(action, draft, reruns = {}) {
   if (action === "continue_run") return {};
   const reason = (draft.get("reason-" + action) ?? "").trim();
@@ -123,8 +136,9 @@ export function actionContent(pending, operations, draft, busy = "", notice = ""
   const questions = cp?.questions;
   const ask = pending.status === "waiting_requirement_clarification" && allowed.includes("answer_markdown_questions") && Array.isArray(questions);
   const missing = ask ? answerSummary(questions, draft).missing : [];
+  const setup = pending.status === "waiting_run_setup" && allowed.includes("choose_run_setup");
   const short = Object.keys(shortActions).filter(a => allowed.includes(a));
-  const idle = !ask && !approve && !short.length;
+  const idle = !ask && !setup && !approve && !short.length;
   const closed = pending.status === "cancelled";
   return html`<section id="owner-actions">
     <p role="status" id="action-notice">${notice}</p>
@@ -136,6 +150,7 @@ export function actionContent(pending, operations, draft, busy = "", notice = ""
       <form class="sheet" data-action="answer_markdown_questions">
       ${questions.map((q, i) => questionRow(q, draft, i))}<div class="submit-bar"><p role="status" id="missing-answers">${answerProgress(questions, draft)}</p>
       <output>${errorFor("answer_markdown_questions")}</output><button type="submit" class="primary" ${busy || missing.length ? "disabled" : ""}>Gửi câu trả lời</button></div></form>` : ""}
+    ${setup ? setupForm(cp, busy, errorFor("choose_run_setup")) : ""}
     ${approve ? approvalForm(pending, draft, busy, errorFor("approve_checkpoint"), review) : ""}
     ${short.map(a => shortForm(a, draft, busy, errorFor(a), pending, reruns))}
     <details class="sheet" data-keep="operations"><summary>Thao tác gần đây</summary>${operations.length ? table("Thao tác gần đây",
@@ -254,6 +269,7 @@ export async function actionsTab(ctx, header, request, refresh) {
       root.querySelector("#missing-answers").textContent = answerProgress(cp.questions, draft);
       return missing.length ? null : { answers };
     }
+    if (action === "choose_run_setup") return { choice: "default" };
     if (action === "approve_checkpoint") {
       return approvalMatches(draft.get("confirm-" + checkpoint) ?? "") ? { checkpoint_id: checkpoint } : null;
     }
@@ -279,7 +295,7 @@ export async function actionsTab(ctx, header, request, refresh) {
     if (action === "answer_markdown_questions") {
       const { written, recommended } = answerSummary(cp.questions, draft);
       if (!window.confirm(`Gửi ${number(cp.questions.length)} câu: ${number(written)} chọn hoặc viết khác, ${number(recommended)} theo đề xuất. Sau khi gửi, agent cập nhật bản yêu cầu và không hỏi lại.`)) return;
-    } else if (action !== "approve_checkpoint" && !window.confirm(commandLabel(action) + "\n" + shortActions[action])) return;
+    } else if (action !== "approve_checkpoint" && !window.confirm(commandLabel(action) + "\n" + (action === "choose_run_setup" ? setupNote : shortActions[action]))) return;
 
     const body = { action, requested_by: "owner", sync_mode: "mock", arguments: args };
     const signature = JSON.stringify(body);

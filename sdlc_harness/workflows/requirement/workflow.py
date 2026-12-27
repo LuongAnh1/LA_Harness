@@ -4,6 +4,7 @@
 và gọi vòng Requirement. Owner trả lời một lượt cho các câu cần quyết định.
 
     `_process_requirement` → `_run_markdown_requirement`
+        → xong bản nháp: `_pause_for_run_setup` → `choose_run_setup`
         → còn câu chặn: `_pause_for_markdown_questions` → `answer_markdown_questions`
         → có trace: `_finish_markdown_requirement` → `waiting_requirement_approval`
 
@@ -15,10 +16,12 @@ import json
 from pathlib import Path
 
 from ...workers.phase import require_phase_worker_pin
+from ...core.config import Settings
 from ...core.errors import HarnessError
 from ...storage.runtime import utc_now_iso
 from ..run_intake import ALLOWED_REQUIREMENT_DRAFTING_ACTIONS, RunIntake
 from ...agents.requirement.answers import resolve_clarification_answer
+from ...agents.requirement.run_setup import MAX_REVIEWS
 from ...agents.requirement.source_tools import RequirementSourceCatalog
 from ...repo_context import CodeGraphContextProvider
 from ...sources.fixtures import UseCaseSource
@@ -28,6 +31,7 @@ from .flow import (
     MARKDOWN_FLOW_VERSION,
     MarkdownQuestionsPending,
     MarkdownRequirementResult,
+    RunSetupPending,
     run_markdown_requirement,
 )
 
@@ -35,14 +39,29 @@ TRACE_ARTIFACT = "requirement_trace_v1_r1.json"
 
 
 
+RUN_SETUP_VERSION = "run_setup_v1"
+ALLOWED_RUN_SETUP_ACTIONS = ["choose_run_setup", "get_status", "cancel_run"]
 ALLOWED_MARKDOWN_QUESTION_ACTIONS = ["answer_markdown_questions", "get_status", "cancel_run"]
 
 _MARKDOWN_REVIEW_LIMIT_SUMMARY = " Đã dùng hết lượt sửa và qua kiểm tra bằng máy. Xem phản hồi reviewer kèm checkpoint."
 
 
+def default_setup(settings: Settings) -> dict[str, object]:
+    """The configuration a run follows when the owner changes nothing."""
+
+    return {
+        "requirement_reviews": MAX_REVIEWS, "questions_by": "owner", "design_reviews": MAX_REVIEWS,
+        "stop_requirement": True, "stop_design": True, "stop_plan": True, "stop_base": settings.hoc_base_review_pause,
+        "execution": "parallel" if settings.hoc_execution_mode == "b" else "serial", "base_review": True,
+        "qa": settings.hoc_qa_enabled, "acceptance_lane": settings.acceptance_lane, "ux": settings.hoc_ux_enabled,
+    }
+
+
 class HocRequirementWorkflow(RunIntake):
     def _pin_requirement_flow(self, state: dict[str, object]) -> None:
         state["requirement_opencode_flow"] = MARKDOWN_FLOW_VERSION
+        # Runs created before this key never stop for a setup.
+        state["run_setup"] = {"version": RUN_SETUP_VERSION}
 
     def _process_requirement(
         self,
@@ -63,6 +82,8 @@ class HocRequirementWorkflow(RunIntake):
                 state=state, source=source, source_catalog=source_catalog,
             )
             return self._status_response(result, created_new_run=not resume)
+        except RunSetupPending as pending:
+            return self._status_response(self._pause_for_run_setup(run_id, pending), created_new_run=not resume)
         except MarkdownQuestionsPending as pending:
             return self._status_response(self._pause_for_markdown_questions(run_id, pending), created_new_run=not resume)
         except HarnessError as exc:
@@ -82,6 +103,7 @@ class HocRequirementWorkflow(RunIntake):
         state.clear()
         state.update(current_state)
         existing_artifacts = self._normalized_artifacts(state)
+        setup = state.get("run_setup")
         markdown = run_markdown_requirement(
             settings=self.settings,
             store=self.store,
@@ -90,10 +112,66 @@ class HocRequirementWorkflow(RunIntake):
             catalog=source_catalog,
             step_review=self.requirement_step_review,
             phase_worker_config=state.get("phase_worker_config"),
+            setup_default=default_setup(self.settings) if setup and "route" not in setup else None,
         )
         return self._finish_markdown_requirement(
             state=state, source=source, markdown=markdown, artifacts=existing_artifacts,
         )
+
+    def _pause_for_run_setup(self, run_id: str, pending: RunSetupPending) -> dict[str, object]:
+        state = self.store.read_state(run_id)
+        state.update(
+            {
+                "updated_at": utc_now_iso(),
+                "current_phase": "requirement_drafting",
+                "status": "waiting_run_setup",
+                "last_error": None,
+                "latest_artifacts": {**self._normalized_artifacts(state), **pending.artifacts},
+                "pending_checkpoint": pending.checkpoint,
+                "allowed_next_actions": list(ALLOWED_RUN_SETUP_ACTIONS),
+                "summary_for_user": (
+                    "Đã có bản nháp Requirement. "
+                    + ("Agent đề xuất cách chạy" if pending.checkpoint["proposal"] else "Agent không đưa ra được đề xuất hợp lệ")
+                    + "; anh chọn cách chạy (choose_run_setup) thì run đi tiếp."
+                ),
+            }
+        )
+        self.store.write_state(state)
+        return state
+
+    def choose_run_setup(self, *, run_id: str, choice: str, chosen_by: str) -> dict[str, object]:
+        """Record how the owner wants this run to work, then go on with Phase 1."""
+
+        state = self.store.read_state(run_id)
+        checkpoint = state.get("pending_checkpoint")
+        if state.get("status") != "waiting_run_setup" or not isinstance(checkpoint, dict):
+            raise HarnessError("run_setup_not_ready", f"Run is not waiting for a run setup: {run_id}", run_id=run_id)
+        require_phase_worker_pin(state.get("phase_worker_config"), run_id=run_id)
+        if choice not in {"proposal", "default"}:
+            raise HarnessError("run_setup_choice_invalid", "choice must be proposal or default.", run_id=run_id)
+        if choice == "proposal" and not checkpoint["proposal"]:
+            raise HarnessError("run_setup_choice_invalid", "This run has no valid proposal; choose default.", run_id=run_id)
+        setup = checkpoint["proposal"]["setup"] if choice == "proposal" else checkpoint["default"]
+        if setup != checkpoint["default"]:
+            # shortcut: only today's process runs; the other setups arrive with slices R2 and R3 of the run setup plan.
+            raise HarnessError(
+                "run_setup_not_supported", f"The {setup['route']} setup of this proposal cannot run yet; choose default.",
+                run_id=run_id,
+            )
+        now = utc_now_iso()
+        state.update(
+            {
+                "run_setup": {"version": RUN_SETUP_VERSION, "choice": choice, **setup, "chosen_by": chosen_by, "chosen_at": now},
+                "updated_at": now,
+                "current_phase": "requirement_drafting",
+                "status": "requirement_drafting",
+                "pending_checkpoint": None,
+                "allowed_next_actions": list(ALLOWED_REQUIREMENT_DRAFTING_ACTIONS),
+                "summary_for_user": "Đã chọn cách chạy; bản nháp Requirement đi tiếp.",
+            }
+        )
+        self.store.write_state(state)
+        return self.continue_requirement_run(run_id=run_id)
 
     def _pause_for_markdown_questions(self, run_id: str, pending: MarkdownQuestionsPending) -> dict[str, object]:
         state = self.store.read_state(run_id)

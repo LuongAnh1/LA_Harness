@@ -3,7 +3,7 @@ export const phaseNames = { requirement: "Làm rõ yêu cầu", design: "Thiết
 
 const statuses = {
   requirement_drafting: "Giai đoạn làm rõ yêu cầu", requirement_paused: "Tạm dừng ở bước yêu cầu",
-  waiting_requirement_clarification: "Chờ trả lời câu hỏi", waiting_requirement_approval: "Chờ duyệt bản yêu cầu",
+  waiting_run_setup: "Chờ chọn cách chạy", waiting_requirement_clarification: "Chờ trả lời câu hỏi", waiting_requirement_approval: "Chờ duyệt bản yêu cầu",
   design_investigating: "Giai đoạn thiết kế", design_paused: "Tạm dừng ở bước thiết kế", design_blocked: "Thiết kế bị dừng",
   waiting_design_approval: "Chờ duyệt thiết kế", implementation_planning: "Giai đoạn lập kế hoạch",
   implementation_plan_step_review_required: "Tạm dừng ở bước kế hoạch",
@@ -22,7 +22,7 @@ const checkpoints = { requirement_clarification: "trả lời câu hỏi", requi
   hoc_execution_review: "duyệt kết quả cuối" };
 export const checkpointLabel = type => checkpoints[type] ?? "duyệt " + (type ?? "bước này");
 
-const commands = { start_or_get_run: "Tạo lần chạy", answer_markdown_questions: "Gửi câu trả lời", approve_checkpoint: "Duyệt",
+const commands = { start_or_get_run: "Tạo lần chạy", choose_run_setup: "Chọn cách chạy", answer_markdown_questions: "Gửi câu trả lời", approve_checkpoint: "Duyệt",
   continue_run: "Chạy tiếp", resume_execution: "Mở lại thực thi", restart_execution: "Làm lại phần thực thi",
   restart_plan: "Lập lại kế hoạch", rerun_qa: "Chạy lại kiểm thử", rerun_qa_review: "Chấm lại kiểm thử",
   rerun_ux: "Chạy lại phần giao diện", adjust_budget: "Đổi giới hạn sửa", acceptance_lane: "Nghiệm thu độc lập",
@@ -30,11 +30,17 @@ const commands = { start_or_get_run: "Tạo lần chạy", answer_markdown_quest
   interrupted_resume: "Chạy tiếp sau khi bị ngắt" };
 export const commandLabel = command => commands[command?.replaceAll("-", "_")] ?? command;
 
+const routes = { one_turn: "Một lượt", final_review: "Review cuối", full: "Đầy đủ" };
+export const routeLabel = route => routes[route] ?? route;
+const signs = { change_scope: "Phạm vi sửa", database: "Database", access: "Quyền xem, sửa", existing_behavior: "Hành vi đang có",
+  concurrency: "Thao tác cùng lúc", open_questions: "Câu hỏi còn mở" };
+export const signLabel = sign => signs[sign] ?? sign;
+
 const budgets = { hoc_qa_repairs: "Sửa sau kiểm thử", hoc_integration_repairs: "Sửa khi tích hợp", hoc_ux_repairs: "Sửa giao diện" };
 export const budgetLabel = id => budgets[id] ?? id;
 
 // In the order Harness uses them.
-const prompts = { "requirement_markdown_draft.md": "Viết bản yêu cầu", "requirement_markdown_review.md": "Đánh giá bản yêu cầu",
+const prompts = { "requirement_markdown_draft.md": "Viết bản yêu cầu", "requirement_run_setup.md": "Đề xuất cách chạy", "requirement_markdown_review.md": "Đánh giá bản yêu cầu",
   "requirement_markdown_revise.md": "Sửa bản yêu cầu theo góp ý", "requirement_markdown_questions.md": "Soạn câu hỏi cho chủ dự án",
   "requirement_markdown_answers.md": "Đưa câu trả lời vào bản yêu cầu", "requirement_markdown_answer_review.md": "Đánh giá bản đã cập nhật",
   "requirement_markdown_answer_revise.md": "Sửa bản đã cập nhật", "requirement_json_conversion.md": "Chuyển yêu cầu thành dữ liệu truy vết",
@@ -69,6 +75,7 @@ export function roleLabel(role = "") {
 // step: [what the agent is doing, what it has done]
 const steps = {
   requirement_draft: ["đang đọc mã nguồn và viết bản yêu cầu đầu tiên", "Viết xong bản yêu cầu đầu tiên"],
+  requirement_run_setup: ["đang đề xuất cách chạy", "Đề xuất xong cách chạy"],
   requirement_review: ["đang kiểm tra bản yêu cầu", "Đánh giá bản yêu cầu"],
   requirement_revise: ["đang sửa bản yêu cầu theo góp ý", "Sửa xong bản yêu cầu theo góp ý"],
   requirement_questions: ["đang soạn câu hỏi cho chủ dự án", "Soạn xong câu hỏi cho chủ dự án"],

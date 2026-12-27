@@ -83,6 +83,7 @@ NODES = (
          (Route("continue_requirement_run"),)),
     Node("requirement_paused", "requirement_drafting", "requirement", "generate", HOC_REQUIREMENT,
          (Route("continue_requirement_run"),)),
+    Node("waiting_run_setup", "requirement_drafting", "requirement", "human", HOC_REQUIREMENT),
     Node("waiting_requirement_clarification", "requirement_clarification", "requirement", "human", HOC_REQUIREMENT),
     Node("waiting_requirement_approval", "waiting_requirement_approval", "requirement", "human", HOC_DESIGN,
          approve=Approval(HOC_DESIGN, "approve_checkpoint")),

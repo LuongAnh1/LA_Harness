@@ -20,6 +20,13 @@ ACTION_SPECS: dict[str, dict[str, Any]] = {
         "actor_argument": "answered_by",
         "confirmation": "standard",
     },
+    "choose_run_setup": {
+        "command": "choose-run-setup",
+        "required": {"choice"},
+        "optional": set(),
+        "actor_argument": "chosen_by",
+        "confirmation": "standard",
+    },
     "approve_checkpoint": {
         "command": "approve-checkpoint",
         "required": set(),

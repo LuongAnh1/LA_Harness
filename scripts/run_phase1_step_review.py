@@ -122,6 +122,7 @@ def main() -> int:
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if str(result.get("status") or "") in {
         "requirement_paused",
+        "waiting_run_setup",
         "waiting_requirement_clarification",
         "waiting_requirement_approval",
     } else 2

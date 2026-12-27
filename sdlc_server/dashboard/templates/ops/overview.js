@@ -22,9 +22,9 @@ export function now(run, progress) {
   const waiting = { waiting_requirement_clarification: () => {
     const n = progress.phases.requirement.facts.questions;
     return n ? `Chờ chủ dự án trả lời ${n} câu hỏi` : "Chờ chủ dự án trả lời câu hỏi";
-  } }[run.status]?.() ?? (run.status?.startsWith("waiting_") ? "Chờ chủ dự án " + checkpointLabel(run.pending_checkpoint?.kind) : null);
+  }, waiting_run_setup: () => "Chờ chủ dự án chọn cách chạy" }[run.status]?.() ?? (run.status?.startsWith("waiting_") ? "Chờ chủ dự án " + checkpointLabel(run.pending_checkpoint?.kind) : null);
   if (waiting) return { tone: "wait", kicker: kicker("Cần quyết định"), title: waiting, since: run.updated_at,
-    button: run.writable ? run.status === "waiting_requirement_clarification" ? "Trả lời câu hỏi" : "Xem và duyệt" : "" };
+    button: run.writable ? { waiting_requirement_clarification: "Trả lời câu hỏi", waiting_run_setup: "Chọn cách chạy" }[run.status] ?? "Xem và duyệt" : "" };
   if (run.status === "hoc_execution_approved") return { tone: "done", kicker: "Hoàn thành", title: "Kết quả đã được duyệt" };
   const can = run.writable && run.allowed_next_actions?.length ? "Xem cách tiếp tục" : "";
   if (stopped.test(run.status)) return { tone: "bad", kicker: kicker("Đã dừng"), title: statusLabel(run.status),

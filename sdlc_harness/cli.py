@@ -117,6 +117,13 @@ def build_parser() -> argparse.ArgumentParser:
     _add_sync_mode_argument(answer_markdown)
     answer_markdown.add_argument("--runtime-root", default=None)
 
+    run_setup = subparsers.add_parser("choose-run-setup")
+    run_setup.add_argument("--run-id", required=True)
+    run_setup.add_argument("--choice", required=True, choices=["proposal", "default"])
+    run_setup.add_argument("--chosen-by", required=True)
+    _add_sync_mode_argument(run_setup)
+    run_setup.add_argument("--runtime-root", default=None)
+
     cleanup_workspace = subparsers.add_parser("cleanup-run-workspace")
     cleanup_workspace.add_argument("--run-id", required=True)
     cleanup_workspace.add_argument("--runtime-root", default=None)
@@ -152,6 +159,7 @@ _COMMAND_ARGUMENTS: dict[str, tuple[str, ...]] = {
     "adjust-budget": ("run_id", "budget_id", "limit", "reason"),
     "approve-checkpoint": ("run_id", "checkpoint_id"),
     "answer-markdown-questions": ("run_id", "answers", "answered_by"),
+    "choose-run-setup": ("run_id", "choice", "chosen_by"),
     "cancel-run": ("run_id",),
     "reopen-run": ("run_id",),
     "cleanup-run-workspace": ("run_id",),

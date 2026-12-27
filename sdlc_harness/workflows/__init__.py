@@ -10,7 +10,7 @@ nghiệm thu song song khi được bật. Các script dùng chung nằm trong `
 `requirement/gaps.py` lập và lưu báo cáo khoảng trống của Requirement.
 `requirement/legacy_session.py` đọc session cho get-status của run H-API cũ.
 
-    `requirement_drafting` → [`waiting_requirement_clarification`] → `waiting_requirement_approval`
+    `requirement_drafting` → `waiting_run_setup` → [`waiting_requirement_clarification`] → `waiting_requirement_approval`
         → `design_investigating` → `waiting_design_approval`
         → `implementation_planning` → `waiting_implementation_plan_review`
         → `hoc_executing` → [`waiting_hoc_base_review` → `hoc_executing`]

@@ -1,0 +1,14 @@
+Use case name: SortArticlesByFavorites
+Description: A reader can order the global list of articles by how many people favorited them.
+Participating Actors:
+- Reader: a person who opens the global list, signed in or not.
+Entry conditions: The Reader has opened the home page.
+Flow of events User System:
+1. The Reader chooses to sort the global list by favorites.
+2. The system shows the articles with the most favorites first; articles with the same number keep the newest first.
+3. The Reader opens the next page of the list.
+4. The system continues the same order without repeating or skipping an article.
+Alternative flows:
+A1. The Reader chooses the newest first again. The system shows the list in the order it has today.
+Exit conditions:
+- A Reader who chooses nothing sees the list in the order it has today.

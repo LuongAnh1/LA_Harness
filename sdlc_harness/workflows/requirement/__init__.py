@@ -3,6 +3,7 @@
 `workflow.py` quản lý worktree, câu trả lời của owner và trạng thái run. `flow.py`
 giao Refiner viết và sửa Markdown, giao reviewer chấm rồi chuyển tài liệu thành trace.
 
+    `run_markdown_requirement` → xong bản nháp → `waiting_run_setup` → `choose_run_setup`
     `run_markdown_requirement` → có câu chặn → `waiting_requirement_clarification`
         → `answer_markdown_questions` → tiếp tục bản nháp đã lưu
     `_finish_markdown_requirement` → `waiting_requirement_approval`

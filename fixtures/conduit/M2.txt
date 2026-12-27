@@ -1,0 +1,10 @@
+Use case name: ReplaceEmptyListText
+Description: When a list of articles has nothing to show, the message tells the reader so in a friendlier way.
+Participating Actors:
+- Reader: a person who opens a list of articles, signed in or not.
+Entry conditions: The list the Reader opens has no articles.
+Flow of events User System:
+1. The Reader opens a list that has no articles.
+2. The system shows "Nothing to read here yet." where it showed "No articles are here... yet." before.
+Exit conditions:
+- The old message is no longer shown in any list.

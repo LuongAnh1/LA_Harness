@@ -438,6 +438,22 @@ test("renders escaped owner questions, restores choices and text, and isolates r
   assert.match(String(actionContent(pending, [], draft, "resume_execution")), /class="primary" disabled/);
 });
 
+test("offers the default run setup and shows the proposal it comes from", () => {
+  const sign = { level: "one_turn", why: "<b>Một trang</b>", files: ["apps/web/Page.tsx"] };
+  const pending = { writable: true, run_id: "r", status: "waiting_run_setup", allowed_next_actions: ["choose_run_setup", "get_status"],
+    pending_checkpoint: { checkpoint: "run_setup", questions: [{ id: "Q-1", title: "Mã lỗi", question: null }],
+      proposal: { route: "one_turn", why: "Nhỏ.", signs: { change_scope: sign } } } };
+  let body = String(actionContent(pending, [], new Map()));
+  for (const text of [/Agent đề xuất: Một lượt\. Nhỏ\./, /Phạm vi sửa/, /&lt;b&gt;Một trang/, /apps\/web\/Page\.tsx/, /<li>Mã lỗi<\/li>/])
+    assert.match(body, text);
+  assert.match(body, /data-action="choose_run_setup"/);
+  assert.doesNotMatch(body, /Hiện không có việc nào|class="primary" disabled/);
+  assert.match(String(actionContent(pending, [], new Map(), "continue_run")), /class="primary" disabled/);
+  pending.pending_checkpoint.proposal = null;
+  assert.match(String(actionContent(pending, [], new Map())), /không đưa ra được đề xuất hợp lệ/);
+  assert.doesNotMatch(String(actionContent({ ...pending, writable: false }, [], new Map())), /<form/);
+});
+
 test("shows the consequence for each checkpoint and scopes confirmation to its ID", () => {
   for (const [type, consequence] of [
     ["requirement_approval", "Harness chuyển sang giai đoạn 2, Thiết kế, và gọi agent ngay."],
@@ -670,6 +686,8 @@ test("the overview says who works, what the owner must do, or why the run stoppe
   assert.match(now({ ...run, run_locked: true }, progress()).title, /^Harness đang/);
   const ask = now({ ...run, status: "waiting_requirement_clarification" }, progress());
   assert.deepEqual([ask.tone, ask.title, ask.button], ["wait", "Chờ chủ dự án trả lời 16 câu hỏi", "Trả lời câu hỏi"]);
+  const setup = now({ ...run, status: "waiting_run_setup" }, progress());
+  assert.deepEqual([setup.tone, setup.title, setup.button], ["wait", "Chờ chủ dự án chọn cách chạy", "Chọn cách chạy"]);
   assert.equal(now({ ...run, status: "waiting_design_approval", writable: false, pending_checkpoint: { kind: "design_approval" } }, progress()).button, "");
   const bad = now({ ...run, status: "requirement_paused", last_error: { message: "mất mạng" } }, progress());
   assert.deepEqual([bad.tone, bad.title, bad.detail], ["bad", "Tạm dừng ở bước yêu cầu", "mất mạng"]);

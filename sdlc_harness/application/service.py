@@ -112,6 +112,7 @@ class ApplicationService:
             "rerun-qa-review",
             "approve-checkpoint",
             "answer-markdown-questions",
+            "choose-run-setup",
             "cleanup-run-workspace",
             "adjust-budget",
             "cancel-run",
@@ -377,6 +378,12 @@ class ApplicationService:
                 run_id=self._required_text(command, "run_id"),
                 answers=answers,
                 answered_by=self._required_text(command, "answered_by"),
+            )
+        if name == "choose-run-setup":
+            return HocRequirementWorkflow(settings).choose_run_setup(
+                run_id=self._required_text(command, "run_id"),
+                choice=self._required_text(command, "choice"),
+                chosen_by=self._required_text(command, "chosen_by"),
             )
         if name in {"cancel-run", "reopen-run", "preview-app"}:
             store = RuntimeStore(repo_root=settings.repo_root, runtime_root=settings.runtime_root)

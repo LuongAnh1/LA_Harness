@@ -15,6 +15,7 @@ import pytest
 
 from sdlc_harness.application.commands import ApplicationCommand
 from sdlc_harness.application.service import ApplicationService
+from sdlc_harness.core.errors import HarnessError
 from sdlc_harness.workflows.design import flow as design_flow
 from sdlc_harness.workflows.requirement import flow as requirement_flow
 from sdlc_harness.workflows.execution import workflow as hoc_execution, flow as hoc_execution_flow
@@ -23,7 +24,7 @@ from sdlc_harness.workflows.requirement import workflow as hoc_requirement
 from sdlc_harness.workflows.design.flow import DesignMarkdownResult
 from sdlc_harness.workflows.plan.flow import PlanGraphResult
 from sdlc_harness.workflows.requirement.flow import (
-    ANSWERS_RECORD, MarkdownQuestionsPending, MarkdownRequirementResult,
+    ANSWERS_RECORD, MarkdownQuestionsPending, MarkdownRequirementResult, RunSetupPending,
 )
 from sdlc_harness.workspaces.agent_worktrees import AgentWorktrees
 from tests.execution import test_flow_early as early
@@ -58,7 +59,11 @@ def _text_ref(store, run_id, filename, content):
     return store.relative(path)
 
 
-def _requirement_turn(*, store, run_id, **kwargs):
+def _requirement_turn(*, store, run_id, setup_default, **kwargs):
+    if setup_default is not None:
+        light = {"route": "one_turn", "values": {"requirement_reviews": 0}}
+        raise RunSetupPending({"checkpoint": "run_setup", "proposal": {"route": "one_turn", "setup": light}, "proposal_issues": [],
+                               "default": {"route": "full", "values": setup_default}, "questions": []}, {})
     answers = store.artifact_path(run_id, ANSWERS_RECORD)
     if not answers.exists():
         raise MarkdownQuestionsPending([
@@ -190,8 +195,23 @@ def test_public_hoc_fake_chain(tmp_path, monkeypatch):
 
     response = execute("start-or-get-run", dataset="eTour", use_case="UC1", requested_by="owner")
     run_id = response["run_id"]
+    offer = checkpoint(response, "waiting_run_setup", "run_setup", progressing=("requirement_drafting",))
+    for name, args, code in [
+        ("continue-run", {}, "run_not_continuable"), ("approve-checkpoint", {}, "checkpoint_not_current"),
+        ("answer-markdown-questions", {"answers": {}, "answered_by": "owner"}, "requirement_clarification_not_ready"),
+        ("choose-run-setup", {"choice": "proposal", "chosen_by": "owner"}, "run_setup_not_supported"),
+        ("choose-run-setup", {"choice": "other", "chosen_by": "owner"}, "run_setup_choice_invalid"),
+    ]:
+        with pytest.raises(HarnessError) as refused:
+            execute(name, **args)
+        assert refused.value.error_code == code
+    assert execute("get-status")["status"] == "waiting_run_setup"
+    response = execute("choose-run-setup", choice="default", chosen_by="owner")
     checkpoint(response, "waiting_requirement_clarification", "requirement_markdown_questions",
                progressing=("requirement_drafting",))
+    with pytest.raises(HarnessError) as repeated:
+        execute("choose-run-setup", choice="default", chosen_by="owner")
+    assert repeated.value.error_code == "run_setup_not_ready"
     response = execute("answer-markdown-questions", answers={"Q-1": "updated", "Q-2": ""}, answered_by="owner")
     for status, kind, progressing in [
         ("waiting_requirement_approval", "requirement_approval", ()),
@@ -211,7 +231,10 @@ def test_public_hoc_fake_chain(tmp_path, monkeypatch):
 
     run_dir = root / "runtime/runs" / run_id
     state = json.loads((run_dir / "state.json").read_bytes())
-    for phase, count in (("requirement", 8), ("design", 3), ("plan", 1), ("execution", 0)):
+    setup = state["run_setup"]
+    assert {**offer["default"], "choice": "default", "chosen_by": "owner"}.items() <= setup.items()
+    assert setup["values"]["execution"] == "serial" and setup["values"]["qa"] is False  # what this run was started with
+    for phase, count in (("requirement", 9), ("design", 3), ("plan", 1), ("execution", 0)):
         manifest = json.loads((run_dir / "artifacts" / f"harness_manifest_{phase}_v1.json").read_bytes())
         assert manifest["phase"] == phase and manifest["started_mid_phase"] is False
         assert len(list((run_dir / "prompts" / phase).glob("*.md"))) == len(manifest["prompts"]) == count

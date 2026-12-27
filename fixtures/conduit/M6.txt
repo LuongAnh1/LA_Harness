@@ -1,0 +1,8 @@
+Use case name: ShowYearInFooter
+Description: The footer of every page shows the current year.
+Participating Actors:
+- Visitor: any person who opens the site, signed in or not.
+Entry conditions: The Visitor opens any page.
+Flow of events User System:
+1. The Visitor opens a page.
+2. The system shows the current year in the footer, next to the text that is already there.

@@ -22,6 +22,7 @@ from unittest.mock import patch
 
 import pytest
 
+from sdlc_harness.agents.requirement.run_setup import SIGNS
 from sdlc_harness.application import ApplicationCommand, ApplicationService
 from sdlc_harness.core.config import load_settings
 from sdlc_harness.core.errors import HarnessError
@@ -369,6 +370,17 @@ class WorkspaceGitTests(unittest.TestCase):
                 rerun = attempts == 1
                 self.assertEqual("Your previous edit was rejected and discarded" in prompt, rerun)
                 draft_file.write_text(final_draft if second else revised, encoding="utf-8")
+            elif "# Propose how to run this use case" in prompt:
+                kind, role = "run_setup", "refiner"
+                self.assertEqual(draft_file.read_text(encoding="utf-8"), framed)
+                sign = {"level": "one_turn", "why": "One file.", "files": []}
+                proposal = {
+                    "signs": {name: sign for name in SIGNS}, "expected_files": [{"path": "src/new-file.ts", "new": True}],
+                    "route": "fast", "why": "Small.", "changes": [],
+                }
+                (worktree / output).write_text(json.dumps(proposal), encoding="utf-8")
+                self_check("route must be one of", 1)
+                (worktree / output).write_text(json.dumps({**proposal, "route": "one_turn"}), encoding="utf-8")
             elif "Write the open questions file" in prompt:
                 kind, role = "questions", "refiner"
                 (worktree / output).write_text('{"questions": []}', encoding="utf-8")
@@ -431,8 +443,16 @@ class WorkspaceGitTests(unittest.TestCase):
             phase_runner(invoke_codex),
             patch.object(CodeGraphContextProvider, "prepare_index", autospec=True, side_effect=prepare_index) as index,
         ):
-            waiting = approve_all(
+            choosing = approve_all(
                 HocRequirementWorkflow(continued, requirement_step_review=review_mode).continue_requirement_run(run_id=run_id)
+            )
+            self.assertEqual(choosing["status"], "waiting_run_setup")
+            self.assertEqual([call["kind"] for call in calls], ["draft", "run_setup"])
+            self.assertEqual(choosing["pending_checkpoint"]["proposal"]["setup"]["route"], "one_turn")
+            waiting = approve_all(
+                HocRequirementWorkflow(continued, requirement_step_review=review_mode).choose_run_setup(
+                    run_id=run_id, choice="default", chosen_by="owner",
+                )
             )
             self.assertEqual(waiting["status"], "waiting_requirement_clarification")
             self.assertEqual([item["id"] for item in waiting["pending_checkpoint"]["questions"]], ["Q-1"])
@@ -468,6 +488,7 @@ class WorkspaceGitTests(unittest.TestCase):
         revision_round = first_review_round + 1
         expected_pauses = [
             "requirement-markdown-draft",
+            "requirement-run-setup-a1",
             f"requirement-markdown-review-r{first_review_round}",
             f"requirement-markdown-revise-r{revision_round}",
             f"requirement-markdown-revise-r{revision_round}",
@@ -480,7 +501,7 @@ class WorkspaceGitTests(unittest.TestCase):
             "requirement-json-conversion-a1",
         ]
         expected_calls = [
-            "draft", "review", "revise", "revise", "review", "questions", "answers",
+            "draft", "run_setup", "review", "revise", "revise", "review", "questions", "answers",
             "answered_review", "answered_revise", "answered_review", "convert",
         ]
         expected_rounds = ["draft", "revise"]
