@@ -60,7 +60,8 @@ Ghi chú tiến độ là tài liệu local, không commit:
   dòng và cách sửa chung. Không bao giờ duyệt checkpoint thay owner; chỉ duyệt khi owner nói rõ "duyệt".
 - **Lỗi của agent:** nếu gate hoặc reviewer bắt được thì để Harness xử lý; nếu không bắt được thì đó là lỗi Harness: báo
   và đề xuất cách sửa chung. Không reject tay để lái run.
-- **Validator/reviewer** luôn chạy effort cao; giảm chi phí bằng cách bỏ kiểm lại và dữ liệu thừa, không hạ effort.
+- **Model và effort (owner 27-12):** run mới dùng `gpt-6-sol` mức `medium` cho mọi vai, cả làm việc lẫn review. Giảm chi phí
+  tiếp bằng cách bỏ kiểm lại và dữ liệu thừa.
 - **Fail closed:** output rỗng, bị cắt, không parse được, lỗi transport hoặc sai hợp đồng hai lần là inconclusive: không
   sửa, không tạo checkpoint.
 - **Không sửa artifact của run bằng tay.** Dùng owner action trước; recovery của driver chỉ cho việc owner action không
