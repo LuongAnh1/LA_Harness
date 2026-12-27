@@ -14,6 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from .commands import ApplicationCommand
+from ..agents.requirement.run_setup import run_values
 from ..core.config import Settings, load_settings, repo_root as default_repo_root
 from ..workers.phase import require_phase_worker_pin
 from ..core.errors import HarnessError
@@ -42,6 +43,12 @@ from ..workflows.execution.workflow import HocExecutionWorkflow
 from ..workflows.preview import run_preview
 from ..workflows.run_closing import cancel_run, reopen_run
 from ..workflows.workspace_cleanup import WorkspaceCleanupWorkflow
+
+# Approvals the owner may switch off per run. The pause after the base code belongs to the Phase 4 configuration.
+_APPROVAL_SWITCHES = {"requirement_approval": "stop_requirement", "design_approval": "stop_design",
+                      "implementation_plan_review": "stop_plan"}
+# After a restart the owner stepped in, so the run waits at the checkpoint again.
+_FORWARD_COMMANDS = {"choose-run-setup", "answer-markdown-questions", "approve-checkpoint", "continue-run"}
 
 
 class ApplicationService:
@@ -130,6 +137,8 @@ class ApplicationService:
                     command_name=name,
                 )
                 response = self._execute_unlocked(command, settings=run_settings, state=state)
+                if name in _FORWARD_COMMANDS:
+                    response = self._pass_skipped_approvals(store, run_id, run_settings, response)
                 return self._project_run_response(state=state, response=response)
         if name == "acceptance-lane":
             # The lane owns its own lock and must be able to run alongside the main workflow.
@@ -237,6 +246,31 @@ class ApplicationService:
             HOC_REQUIREMENT: HocRequirementWorkflow, HOC_DESIGN: HocDesignWorkflow,
             HOC_PLAN: HocPlanWorkflow, PHASE_HOC: HocExecutionWorkflow,
         }
+
+    def _pass_skipped_approvals(
+        self, store: RuntimeStore, run_id: str, settings: Settings, response: dict[str, object],
+    ) -> dict[str, object]:
+        """Go through every approval the owner switched off when choosing how to run, by the same step an approval
+        takes, and keep on record that the run setup passed it and not the owner."""
+
+        while True:
+            state = store.read_state(run_id)
+            checkpoint = state.get("pending_checkpoint") or {}
+            stop, node = _APPROVAL_SWITCHES.get(checkpoint.get("type")), node_for_run(state)
+            if stop is None or node is None or node.approve is None or run_values(state, settings)[stop]:
+                return response
+            state["run_setup"].setdefault("skipped_approvals", []).append(
+                {"checkpoint_id": checkpoint["checkpoint_id"], "type": checkpoint["type"], "at": utc_now_iso()})
+            store.write_state(state)
+            workflow = self._run_workflows()[node.approve.workflow](settings)
+            try:
+                response = getattr(workflow, node.approve.method)(run_id=run_id, checkpoint_id=checkpoint["checkpoint_id"])
+            except HarnessError:
+                state = store.read_state(run_id)
+                if (state.get("pending_checkpoint") or {}).get("checkpoint_id") == checkpoint["checkpoint_id"]:
+                    state["run_setup"]["skipped_approvals"].pop()  # Nothing was passed: the owner still decides.
+                    store.write_state(state)
+                raise
 
     def _execute_unlocked(
         self,
@@ -384,6 +418,8 @@ class ApplicationService:
                 run_id=self._required_text(command, "run_id"),
                 choice=self._required_text(command, "choice"),
                 chosen_by=self._required_text(command, "chosen_by"),
+                route=self._optional_text(command, "route"),
+                values=command.arguments.get("values"),
             )
         if name in {"cancel-run", "reopen-run", "preview-app"}:
             store = RuntimeStore(repo_root=settings.repo_root, runtime_root=settings.runtime_root)

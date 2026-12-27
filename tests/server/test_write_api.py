@@ -196,6 +196,7 @@ class WriteApiTests(unittest.TestCase):
         cases = [
             ("answer_markdown_questions", {"answers": {"Q-1": "  A  ", "Q-2": ""}}, "answer-markdown-questions"),
             ("choose_run_setup", {"choice": "default"}, "choose-run-setup"),
+            ("choose_run_setup", {"choice": "custom", "route": "final_review", "values": {"qa": "false"}}, "choose-run-setup"),
             ("approve_checkpoint", {"checkpoint_id": "cp-1"}, "approve-checkpoint"),
             ("continue_run", {}, "continue-run"),
             ("sync_run", {}, "sync-run"),
@@ -222,7 +223,8 @@ class WriteApiTests(unittest.TestCase):
                 self.assertEqual(command.name, expected_command)
                 self.assertEqual(command.arguments["run_id"], "run_actions")
                 if action == "choose_run_setup":
-                    self.assertEqual((command.arguments["choice"], command.arguments["chosen_by"]), ("default", "telegram:owner"))
+                    self.assertEqual({k: v for k, v in command.arguments.items() if k in {"choice", "route", "values", "chosen_by"}},
+                                     {**arguments, "chosen_by": "telegram:owner"})
                 if action == "answer_markdown_questions":
                     self.assertEqual(command.arguments["answers"], arguments["answers"])
                     self.assertEqual(command.arguments["answered_by"], "telegram:owner")

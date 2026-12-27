@@ -13,7 +13,7 @@ const statuses = {
 };
 export const statusLabel = status => statuses[status] ?? status ?? "—";
 
-const stages = { S0: "Chuẩn bị", S1: "Viết phần nền", S2: "Kiểm phần nền", S3: "Các agent viết mã song song", S4: "Tích hợp",
+const stages = { S0: "Chuẩn bị", S1: "Viết phần nền", S2: "Kiểm phần nền", S3: "Viết mã từng nhóm việc", S4: "Tích hợp",
   S5: "Đánh giá toàn bộ thay đổi", SQ: "Kiểm thử theo tiêu chí", SA: "Nghiệm thu độc lập", SU: "Xem lại giao diện", S6: "Báo cáo" };
 export const stageLabel = stage => stages[stage] ?? stage;
 
@@ -32,6 +32,14 @@ export const commandLabel = command => commands[command?.replaceAll("-", "_")] ?
 
 const routes = { one_turn: "Một lượt", final_review: "Review cuối", full: "Đầy đủ" };
 export const routeLabel = route => routes[route] ?? route;
+const settings = { requirement_reviews: "Số vòng đánh giá yêu cầu", questions_by: "Ai trả lời câu hỏi", design_reviews: "Số vòng đánh giá thiết kế",
+  stop_requirement: "Dừng để duyệt yêu cầu", stop_design: "Dừng để duyệt thiết kế", stop_plan: "Dừng để duyệt kế hoạch",
+  stop_base: "Dừng để duyệt phần nền", execution: "Cách viết mã", base_review: "Đánh giá phần nền", qa: "Kiểm thử theo tiêu chí",
+  acceptance_lane: "Nghiệm thu độc lập (thay kiểm thử theo tiêu chí)", ux: "Xem lại giao diện (chỉ khi viết mã song song)" };
+export const settingLabel = name => settings[name] ?? name;
+const settingValues = { true: "Có", false: "Không", owner: "Chủ dự án", agent: "Agent tự quyết", serial: "Lần lượt, một agent",
+  parallel: "Song song, nhiều agent", auto: "Tự chọn sau khi lập kế hoạch" };
+export const settingValue = value => settingValues[value] ?? String(value);
 const signs = { change_scope: "Phạm vi sửa", database: "Database", access: "Quyền xem, sửa", existing_behavior: "Hành vi đang có",
   concurrency: "Thao tác cùng lúc", open_questions: "Câu hỏi còn mở" };
 export const signLabel = sign => signs[sign] ?? sign;

@@ -358,6 +358,12 @@ dialog {max-width: 400px; padding: 22px}
 #owner-actions > :is(h2, p) {margin: 0}
 #owner-actions > p:empty, #missing-answers:empty, #owner-actions output:empty {display: none}
 .sheet:has(.submit-bar) {overflow: visible}
+.setup-settings {margin: 18px 0; padding: 14px 18px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--canvas)}
+.setup-settings legend {padding: 0 6px; font-weight: 700}
+.setup-settings label {display: grid; grid-template-columns: minmax(0, 1fr) minmax(180px, 260px); gap: 6px 18px; align-items: center; margin: 0; padding: 8px 0; border-bottom: 1px solid var(--line)}
+.setup-settings label:last-child {border-bottom: 0}
+.setup-settings small {display: block; color: var(--accent-ink)}
+@media (max-width: 640px) {.setup-settings label {grid-template-columns: 1fr}}
 .question {min-width: 0; margin: 0 0 16px; padding: 18px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--canvas)}
 .question legend {float: left; width: 100%; margin-bottom: 6px; padding: 0; font-size: 19px; font-weight: 700; line-height: 1.4}
 .question legend ~ * {clear: both}

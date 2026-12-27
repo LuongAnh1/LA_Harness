@@ -12,6 +12,7 @@ from urllib.parse import unquote
 
 import pytest
 
+from sdlc_harness.agents.requirement.run_setup import default_setup, presets
 from sdlc_harness.application.action_specs import ACTION_SPECS
 from sdlc_harness.application.commands import ApplicationCommand
 from sdlc_harness.application.service import ApplicationService
@@ -170,13 +171,14 @@ def test_plan_approval_exposes_each_stage_and_pins_inputs_and_config(run):
     assert execution["plan_checkpoint"] == checkpoint
     assert execution["config"] == {
         "worker": "codex", "model": "pinned-model", "effort": "high", "mode": "a", "pause_after_base": True,
+        "execution": "serial", "base_review": True,
         "reviewer_model": "pinned-review-model", "reviewer_effort": "medium", "qa_enabled": False, "ux_enabled": False, "qa_parallel": 3,
         "turn_timeout": 3000, "ram_reserve_percent": 15, "ram_floor_percent": 4, "qa_copies": True,
         "qa_ram_mode": "risky",
         "test_first": True,
     }
     inputs = fakes["contexts"][0]
-    assert inputs.test_first is True
+    assert inputs.test_first is True and inputs.base_review is True and inputs.document_note == ""
     assert inputs.known_ids == {"R-1", "Q-1", "U-1", "D-1", "SC-1"}
     assert inputs.new_design_files == {"src/base.ts"}
     assert inputs.barrels == [git_fixture.BARREL]
@@ -210,6 +212,26 @@ def test_plan_approval_exposes_each_stage_and_pins_inputs_and_config(run):
     assert execute("approve-checkpoint", checkpoint_id=report["checkpoint_id"])["status"] == "hoc_execution_approved"
     assert execute("continue-run")["allowed_next_actions"] == ["get_status", "restart_execution", "rerun_qa"]
     assert len(fakes["worker"].calls) == calls
+
+
+@pytest.mark.parametrize("execution, mode", [("auto", "a"), ("parallel", "b"), ("serial", "a")])
+def test_phase_4_follows_the_setup_the_owner_chose(run, execution, mode):
+    execute, store, _, _, _, checkpoint, fakes = run
+    plan = json.loads((store.repo_root / checkpoint["artifact_path"]).read_bytes())
+    plan["schedule"]["mode_a"]["T"], plan["schedule"]["mode_b"]["T"] = 100, 90
+    (store.repo_root / checkpoint["artifact_path"]).write_text(json.dumps(plan), encoding="utf-8")
+    state = store.read_state(RUN)
+    values = {**presets(default_setup(load_settings(root=store.repo_root)))["final_review"], "execution": execution, "stop_base": True, "qa": False}
+    state["run_setup"] = {"version": "run_setup_v1", "route": "final_review", "values": {**values, "stop_plan": True}}
+    store.write_state(state)
+    opposite = {"SDLC_HOC_EXECUTION_MODE": "a" if mode == "b" else "b", "SDLC_HOC_BASE_REVIEW_PAUSE": "off"}
+    assert execute("approve-checkpoint", opposite, checkpoint_id=checkpoint["checkpoint_id"])["status"] == BASE
+    config = store.read_state(RUN)["hoc_execution"]["config"]
+    assert (config["mode"], config["execution"], config["base_review"], config["qa_enabled"]) == (mode, execution, False, False)
+    context = fakes["contexts"][-1]
+    assert (context.mode, context.base_review, context.pause_after_base) == (mode, False, True)
+    assert "the requirements and the design did not go through" in context.document_note
+    assert [role for role, _, _ in fakes["worker"].calls] == ["base"]
 
 
 @pytest.mark.parametrize(("mode", "flag", "enabled"), [("b", None, True), ("b", "0", False), ("a", None, False)])

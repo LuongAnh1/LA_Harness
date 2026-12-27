@@ -23,8 +23,9 @@ export async function readRunFile(ctx, ref, kind = "text") {
 }
 
 export async function loadReview(ctx, cp) {
-  const [trace, text] = await Promise.all([/\.json$/i.test(cp.artifact_path) ? readRunFile(ctx, cp.artifact_path, "json") : null, readRunFile(ctx, cp.review_projection_ref)]);
-  return { trace, text };
+  const [trace, text, ...unseen] = await Promise.all([/\.json$/i.test(cp.artifact_path) ? readRunFile(ctx, cp.artifact_path, "json") : null,
+    readRunFile(ctx, cp.review_projection_ref), ...(cp.unseen ?? []).map(ref => readRunFile(ctx, ref, "json"))]);
+  return { trace, text, unseen };
 }
 
 const byOwner = d => d.answered_by === "owner";
@@ -54,15 +55,23 @@ export function reviewStats(cp, trace) {
     [trace.decisions.length - owner, "agent tự quyết"], [cp.open_questions?.length ?? 0, "để lại cho Thiết kế"]];
 }
 
-export function reviewPanels(runId, cp, { trace, text } = {}) {
-  const questions = new Map((trace?.questions ?? []).map(q => [q.id, q]));
-  const decisions = trace?.decisions ?? trace?.design_decisions_from_questions ?? [];
+const decisionsOf = trace => trace?.decisions ?? trace?.design_decisions_from_questions ?? [];
+const questionsOf = trace => new Map((trace?.questions ?? []).map(q => [q.id, q]));
+
+function agentChoices(trace) {
+  const questions = questionsOf(trace);
+  return decisionsOf(trace).filter(d => !byOwner(d)).map(d => {
+    const q = questions.get(d.question_id);
+    return note("Agent tự quyết", q?.question ?? "Quyết định cho " + d.question_id, d.answer, d.reason ?? q?.reason ?? q?.why_it_is_safe, d.id);
+  });
+}
+
+// `unseen`: the documents of approvals this run skipped; the owner meets their decisions here for the first time.
+export function reviewPanels(runId, cp, { trace, text, unseen = [] } = {}) {
+  const questions = questionsOf(trace), decisions = decisionsOf(trace);
   const minor = new Map((cp.minor_findings ?? []).map(f => [f.id, f]));
   const attention = [
-    ...decisions.filter(d => !byOwner(d)).map(d => {
-      const q = questions.get(d.question_id);
-      return note("Agent tự quyết", q?.question ?? "Quyết định cho " + d.question_id, d.answer, d.reason ?? q?.reason, d.id);
-    }),
+    ...[trace, ...unseen].flatMap(agentChoices),
     ...(cp.open_questions ?? []).map(id => note("Để lại cho Thiết kế", questions.get(id)?.question ?? id,
       questions.get(id)?.suggested_answer && "Hướng gợi ý: " + questions.get(id).suggested_answer, questions.get(id)?.why_it_is_safe, id)),
     ...(cp.open_findings?.length ? [note("Góp ý chưa xử lý xong", `${cp.open_findings.length} góp ý của agent đánh giá vẫn còn mở`, "Nội dung nằm trong bản đánh giá, xem ở tab Thiết kế.", "", ids(cp.open_findings))] : []),

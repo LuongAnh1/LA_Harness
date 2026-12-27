@@ -113,8 +113,8 @@ CONFIG_SECTIONS: tuple[dict[str, object], ...] = (
             _field("SDLC_HOC_CODEX_EFFORT", "Mức suy luận khi viết mã", "string", "max", "Mức effort của mô hình viết mã."),
             _field("SDLC_HOC_CODEX_REVIEWER_MODEL", "Mô hình đánh giá mã", "string", "gpt-6-sol", "Dùng cho các agent chỉ đọc và đánh giá."),
             _field("SDLC_HOC_CODEX_REVIEWER_EFFORT", "Mức suy luận khi đánh giá mã", "string", "high", "Mức effort của mô hình đánh giá mã."),
-            _field("SDLC_HOC_EXECUTION_MODE", "Chế độ thực thi", "enum", "b", "a: một agent làm lần lượt. b: nhiều agent làm song song.", options=("a", "b")),
-            _field("SDLC_HOC_BASE_REVIEW_PAUSE", "Dừng để duyệt phần nền", "boolean", True, "Chủ dự án duyệt phần nền trước khi các agent viết mã song song."),
+            _field("SDLC_HOC_EXECUTION_MODE", "Chế độ thực thi", "enum", "b", "a: một agent làm lần lượt. b: nhiều agent làm song song. Giữ cố định từ lúc chọn cách chạy, chỉnh riêng từng lần chạy được.", options=("a", "b")),
+            _field("SDLC_HOC_BASE_REVIEW_PAUSE", "Dừng để duyệt phần nền", "boolean", True, "Chủ dự án duyệt phần nền trước khi các agent viết mã song song. Giữ cố định từ lúc chọn cách chạy, chỉnh riêng từng lần chạy được."),
             _field("SDLC_HOC_TEST_FIRST", "Viết kiểm thử trước", "boolean", True, "Agent viết và chạy kiểm thử đơn vị trước khi viết mã."),
             _field(
                 "SDLC_HOC_TURN_TIMEOUT", "Thời hạn một lượt agent (giây)", "integer", 2700,
@@ -128,7 +128,7 @@ CONFIG_SECTIONS: tuple[dict[str, object], ...] = (
         "label": "Giai đoạn 4: kiểm thử",
         "description": "Kiểm thử theo tiêu chí, xem lại giao diện và giới hạn bộ nhớ. Giá trị được giữ cố định từ lúc duyệt kế hoạch.",
         "fields": (
-            _field("SDLC_HOC_QA_ENABLED", "Kiểm thử theo tiêu chí", "boolean", True, "Chạy sau khi đánh giá toàn bộ thay đổi. Khi bật nghiệm thu độc lập thì dùng nghiệm thu thay phần này."),
+            _field("SDLC_HOC_QA_ENABLED", "Kiểm thử theo tiêu chí", "boolean", True, "Chạy sau khi đánh giá toàn bộ thay đổi. Khi bật nghiệm thu độc lập thì dùng nghiệm thu thay phần này. Giữ cố định từ lúc chọn cách chạy, chỉnh riêng từng lần chạy được."),
             _field(
                 "SDLC_HOC_QA_PARALLEL", "Số nhóm kiểm thử song song", "integer", 3,
                 "Số nhóm tình huống được kiểm thử cùng lúc.",
@@ -154,7 +154,7 @@ CONFIG_SECTIONS: tuple[dict[str, object], ...] = (
                 options=("safe", "risky"),
             ),
             _field("SDLC_HOC_UX_ENABLED", "Xem lại giao diện", "boolean", False,
-                   "Agent xem và chỉnh giao diện sau khi kiểm thử, chỉ có ở chế độ b. Nếu không đặt, phần này tự bật khi dùng nghiệm thu độc lập."),
+                   "Agent xem và chỉnh giao diện sau khi kiểm thử, chỉ có ở chế độ b. Nếu không đặt, phần này tự bật khi dùng nghiệm thu độc lập. Giữ cố định từ lúc chọn cách chạy, chỉnh riêng từng lần chạy được."),
         ),
     },
     {
@@ -162,7 +162,7 @@ CONFIG_SECTIONS: tuple[dict[str, object], ...] = (
         "label": "Nghiệm thu độc lập",
         "description": "Bộ kiểm thử viết riêng từ yêu cầu và khóa trước khi viết mã. Giá trị được giữ cố định từ lúc duyệt yêu cầu.",
         "fields": (
-            _field("SDLC_ACCEPTANCE_LANE", "Bật nghiệm thu độc lập", "boolean", False, "Bắt đầu viết bộ kiểm thử nghiệm thu ngay sau khi duyệt yêu cầu."),
+            _field("SDLC_ACCEPTANCE_LANE", "Bật nghiệm thu độc lập", "boolean", False, "Bắt đầu viết bộ kiểm thử nghiệm thu ngay sau khi duyệt yêu cầu. Giữ cố định từ lúc chọn cách chạy, chỉnh riêng từng lần chạy được."),
             _field("SDLC_ACCEPTANCE_CODEX_MODEL", "Mô hình viết kiểm thử nghiệm thu", "string", "gpt-6-luna", "Dùng khi viết bộ kiểm thử nghiệm thu."),
             _field("SDLC_ACCEPTANCE_CODEX_EFFORT", "Mức suy luận khi viết", "string", "max", "Mức effort của mô hình viết kiểm thử nghiệm thu."),
             _field("SDLC_ACCEPTANCE_REVIEWER_MODEL", "Mô hình đánh giá bộ kiểm thử", "string", "gpt-6-sol", "Dùng khi đánh giá bộ kiểm thử nghiệm thu."),

@@ -75,7 +75,7 @@ def test_runs_and_header(ops):
     rows = service.list_runs(limit=2)["runs"]
     assert [r["run_id"] for r in rows] == ["run_a", "run_b"]
     assert rows[0] == {"run_id": "run_a", "root": "one", "status": "waiting_hoc_base_review",
-                       "current_phase": "hoc_execution", "stage": "S1", "dataset": "conduit", "use_case": "UC4",
+                       "current_phase": "hoc_execution", "stage": "S1", "dataset": "conduit", "use_case": "UC4", "route": None,
                        "pending_checkpoint": {"id": "cp", "kind": "base"}, "created_at": "2026", "updated_at": "2026-12",
                        "owner_interventions": 1, "acceptance_enabled": True, "prompt_source": "custom",
                        "minutes": 3, "total_tokens": 24, "run_locked": False, "preview": None, "writable": False}
@@ -123,6 +123,29 @@ def test_pending_checkpoint_preserves_full_questions_and_checks_runtime_root(ops
     foreign = service.pending("run_b")
     assert foreign["writable"] is service.run_header("run_b")["writable"] is False
     assert foreign["pending_checkpoint"] is None and foreign["allowed_next_actions"] == []
+
+
+def test_pending_adds_what_the_page_needs_for_a_run_setup_and_for_skipped_approvals(ops):
+    original, run = ops
+    service = HocReadService(original.root, original.locations.values(), runtime_root=run.parent.parent)
+    values = {"requirement_reviews": 2, "execution": "parallel"}
+    write(run / "state.json", {"status": "waiting_run_setup", "pending_checkpoint": {
+        "checkpoint": "run_setup", "default": {"route": "full", "values": values}}})
+    pending = service.pending("run_a")["pending_checkpoint"]
+    assert pending["routes"]["full"] == values and pending["routes"]["final_review"]["execution"] == "serial"
+    assert pending["options"]["requirement_reviews"] == [0, 1, 2] and pending["options"]["qa"] == [True, False]
+
+    final = {"type": "hoc_execution_review", "checkpoint_id": "cp"}
+    write(run / "state.json", {"status": "waiting_hoc_execution_review", "pending_checkpoint": final})
+    assert service.pending("run_a")["pending_checkpoint"]["unseen"] == []
+    write(run / "state.json", {"status": "waiting_hoc_execution_review", "pending_checkpoint": final, "run_setup": {
+        "route": "final_review", "values": values, "skipped_approvals": [{"type": "design_approval", "checkpoint_id": "x"}]}})
+    assert service.pending("run_a")["pending_checkpoint"]["unseen"] == ["artifacts/design_trace_v1_r1.json"]
+    assert service.run_header("run_a")["run_setup"]["values"] == values
+    write(run / "artifacts/plan_graph_v1.json", {"k": 3, "groups": [{}, {}]})
+    assert service.progress("run_a")["phases"]["plan"]["facts"] == {"agents": 3, "groups": 2}
+    write(run / "state.json", {"status": "hoc_executing", "run_setup": {"values": {"execution": "serial"}}})
+    assert service.progress("run_a")["phases"]["plan"]["facts"] == {"agents": 1, "groups": 2}
 
 
 def test_journal_turns_cost_and_file(ops):

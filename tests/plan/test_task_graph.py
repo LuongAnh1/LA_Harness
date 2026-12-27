@@ -315,6 +315,11 @@ class R4FixtureTests(unittest.TestCase):
         self.assertEqual(plan["sccs"], [])
         self.assertEqual(plan["integration"]["units"], ["U-28", "U-29"])
 
+    def test_both_modes_estimate_the_same_work(self) -> None:
+        one, three = (pg.build_plan_graph(self.trace, self.facts, k=k)["schedule"] for k in (1, 3))
+        self.assertEqual(one["mode_a"]["T"], one["mode_b"]["T"])  # one agent: the two modes are the same thing
+        self.assertLess(three["mode_b"]["T"], three["mode_a"]["T"])
+
     def test_r4_migration_joins_the_schema_in_the_base(self) -> None:
         facts = replace(self.facts, schema_roots=("packages/db/prisma",))
         plan = pg.build_plan_graph(self.trace, facts, k=3)

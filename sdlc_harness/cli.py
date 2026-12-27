@@ -119,7 +119,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     run_setup = subparsers.add_parser("choose-run-setup")
     run_setup.add_argument("--run-id", required=True)
-    run_setup.add_argument("--choice", required=True, choices=["proposal", "default"])
+    run_setup.add_argument("--choice", required=True, choices=["proposal", "default", "custom"])
+    run_setup.add_argument("--route", default=None, help="Route of a custom choice, for example final_review.")
+    run_setup.add_argument("--set", dest="values", action="append", default=[], metavar="SETTING=VALUE",
+                           help="Repeat for each setting of a custom choice that differs from its route.")
     run_setup.add_argument("--chosen-by", required=True)
     _add_sync_mode_argument(run_setup)
     run_setup.add_argument("--runtime-root", default=None)
@@ -159,7 +162,7 @@ _COMMAND_ARGUMENTS: dict[str, tuple[str, ...]] = {
     "adjust-budget": ("run_id", "budget_id", "limit", "reason"),
     "approve-checkpoint": ("run_id", "checkpoint_id"),
     "answer-markdown-questions": ("run_id", "answers", "answered_by"),
-    "choose-run-setup": ("run_id", "choice", "chosen_by"),
+    "choose-run-setup": ("run_id", "choice", "route", "values", "chosen_by"),
     "cancel-run": ("run_id",),
     "reopen-run": ("run_id",),
     "cleanup-run-workspace": ("run_id",),
@@ -170,6 +173,17 @@ _SETTINGS_OVERRIDE_ARGUMENTS: dict[str, str] = {
 }
 
 
+def _pairs(entries: list[str], error_code: str, usage: str) -> dict[str, str]:
+    pairs: dict[str, str] = {}
+    for entry in entries:
+        name, separator, value = entry.partition("=")
+        name = name.strip()
+        if not separator or not name or name in pairs:
+            raise HarnessError(error_code, usage)
+        pairs[name] = value
+    return pairs
+
+
 def command_from_args(args: argparse.Namespace) -> ApplicationCommand:
     """Chuyển argparse Namespace thành command không phụ thuộc transport."""
 
@@ -178,14 +192,9 @@ def command_from_args(args: argparse.Namespace) -> ApplicationCommand:
     argument_names = _COMMAND_ARGUMENTS.get(str(args.command), ())
     arguments = {name: getattr(args, name) for name in argument_names}
     if args.command == "answer-markdown-questions":
-        answers = {}
-        for entry in args.answers:
-            question, separator, answer = entry.partition("=")
-            question = question.strip()
-            if not separator or not question or question in answers:
-                raise HarnessError("requirement_answers_invalid", "Use --answer ID=ANSWER once per question.")
-            answers[question] = answer
-        arguments["answers"] = answers
+        arguments["answers"] = _pairs(args.answers, "requirement_answers_invalid", "Use --answer ID=ANSWER once per question.")
+    if args.command == "choose-run-setup":
+        arguments["values"] = _pairs(args.values, "run_setup_choice_invalid", "Use --set SETTING=VALUE once per setting.")
     overrides: dict[str, str] = {}
     for argument_name, setting_name in _SETTINGS_OVERRIDE_ARGUMENTS.items():
         value = getattr(args, argument_name, None)

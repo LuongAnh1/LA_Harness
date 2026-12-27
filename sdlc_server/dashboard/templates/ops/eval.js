@@ -1,12 +1,12 @@
 import { duration, empty, href, html, metered, number, table } from "./format.js";
-import { commandLabel, phaseNames, statusLabel } from "./labels.js";
+import { commandLabel, phaseNames, routeLabel, settingLabel, settingValue, statusLabel } from "./labels.js";
 
 const criteria = {
   cost: "Chi phí", ambiguity: "Câu hỏi cho chủ dự án", owner_interventions: "Chạy tiếp, làm lại",
   g15_blocked: "Lệnh bị cấm đã chặn", ac_pass: "Tiêu chí nghiệm thu đạt", existing_tests_broken: "Kiểm thử có sẵn bị hỏng",
 };
 const statuses = { pending: "Chưa có", not_scored: "Không chấm", no_source: "Chưa đo được" };
-const kinds = { harness: "Phiên bản Harness", model: "Mô hình", config: "Cấu hình", prompt: "Nội dung prompt",
+const kinds = { run_setup: "Cách chạy", harness: "Phiên bản Harness", model: "Mô hình", config: "Cấu hình", prompt: "Nội dung prompt",
   prompt_source: "Nguồn hoặc phiên bản prompt", prompt_only_one: "Prompt chỉ có ở một số lần chạy",
   config_only_one: "Cấu hình chỉ có ở một số lần chạy", phase_missing: "Giai đoạn chỉ có ở một số lần chạy" };
 const parts = { integration: "khi tích hợp", reviewer: "từ agent đánh giá", final_review: "đánh giá toàn bộ", ux_review: "xem giao diện",
@@ -55,15 +55,18 @@ function valueText(value) {
   return value;
 }
 
+const factorName = f => f.kind === "phase_missing" ? phaseText(f.name) : f.kind !== "run_setup" ? f.name : f.name === "route" ? "Kiểu chạy" : settingLabel(f.name);
+
 export function comparisonPanel(result) {
   const { factors, notes, runs } = result;
   const ids = runs.map(r => r.run_id);
   const differences = (title, items) => table(title, ["Loại", "Tên", "Giai đoạn", ...ids], items.map(f =>
-    [kinds[f.kind], f.kind === "phase_missing" ? phaseText(f.name) : f.name, f.phases.map(phaseText).join(", "), ...ids.map(id => valueText(f.values[id]))]));
+    [kinds[f.kind], factorName(f), f.phases.map(phaseText).join(", "),
+      ...ids.map(id => f.kind !== "run_setup" ? valueText(f.values[id]) : f.name === "route" ? routeLabel(f.values[id]) : settingValue(f.values[id]))]));
   const where = " (xét ở giai đoạn " + result.phases.map(phaseText).join(", ") + ")";
   const banner = !result.phases.length ? "Các lần chạy này không có giai đoạn chung để so." :
     !result.single_factor ? `Các lần chạy khác nhau ${number(factors.length)} yếu tố${where}, nên chưa biết chênh lệch do yếu tố nào.` :
-    factors.length ? `Chỉ khác một yếu tố${where}: ${kinds[factors[0].kind]} · ${factors[0].name}` :
+    factors.length ? `Chỉ khác một yếu tố${where}: ${kinds[factors[0].kind]} · ${factorName(factors[0])}` :
       `Các lần chạy giống nhau về phiên bản Harness, mô hình, cấu hình và prompt${where}.`;
   return html`<section class="sheet" id="eval-compare"><h2>So sánh ${number(runs.length)} lần chạy</h2>
     <p class="config-banner ${result.single_factor && result.phases.length ? "" : "warn"}">${banner}</p>
@@ -77,8 +80,8 @@ export function comparisonPanel(result) {
 
 export function evalList(runs, selected) {
   return html`<form id="eval-list" class="sheet"><h2>Các lần chạy</h2>
-    ${runs.length ? table("Bảng điểm các lần chạy", ["Lần chạy", ...measuredKeys(runs).map(k => criteria[k]), "So sánh"], runs.map(r =>
-      [html`<a href="${href(r.run_id, "eval")}">${r.run_id}</a><small>${statusLabel(r.status)}</small>`,
+    ${runs.length ? table("Bảng điểm các lần chạy", ["Lần chạy", "Cách chạy", ...measuredKeys(runs).map(k => criteria[k]), "So sánh"], runs.map(r =>
+      [html`<a href="${href(r.run_id, "eval")}">${r.run_id}</a><small>${statusLabel(r.status)}</small>`, r.route ? routeLabel(r.route) : "—",
         ...measuredKeys(runs).map(k => criterionText(k, r.criteria[k])),
         r.versioned ? html`<label class="eval-pick"><input type="checkbox" name="run" value="${r.run_id}" aria-label="So sánh ${r.run_id}"
           ${selected.includes(r.run_id) ? "checked" : ""}></label>` : html`<small>Không so được</small>`])) : empty("Chưa có lần chạy nào.")}

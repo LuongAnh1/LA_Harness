@@ -21,7 +21,7 @@ from ...core.errors import HarnessError
 from ...storage.runtime import utc_now_iso
 from ..run_intake import ALLOWED_REQUIREMENT_DRAFTING_ACTIONS, RunIntake
 from ...agents.requirement.answers import resolve_clarification_answer
-from ...agents.requirement.run_setup import MAX_REVIEWS
+from ...agents.requirement.run_setup import ROUTES, default_setup, owner_setup, presets, run_values
 from ...agents.requirement.source_tools import RequirementSourceCatalog
 from ...repo_context import CodeGraphContextProvider
 from ...sources.fixtures import UseCaseSource
@@ -44,17 +44,7 @@ ALLOWED_RUN_SETUP_ACTIONS = ["choose_run_setup", "get_status", "cancel_run"]
 ALLOWED_MARKDOWN_QUESTION_ACTIONS = ["answer_markdown_questions", "get_status", "cancel_run"]
 
 _MARKDOWN_REVIEW_LIMIT_SUMMARY = " Đã dùng hết lượt sửa và qua kiểm tra bằng máy. Xem phản hồi reviewer kèm checkpoint."
-
-
-def default_setup(settings: Settings) -> dict[str, object]:
-    """The configuration a run follows when the owner changes nothing."""
-
-    return {
-        "requirement_reviews": MAX_REVIEWS, "questions_by": "owner", "design_reviews": MAX_REVIEWS,
-        "stop_requirement": True, "stop_design": True, "stop_plan": True, "stop_base": settings.hoc_base_review_pause,
-        "execution": "parallel" if settings.hoc_execution_mode == "b" else "serial", "base_review": True,
-        "qa": settings.hoc_qa_enabled, "acceptance_lane": settings.acceptance_lane, "ux": settings.hoc_ux_enabled,
-    }
+_NOT_REVIEWED_SUMMARY = " Theo cách chạy đã chọn, chưa có agent nào review bản này."
 
 
 class HocRequirementWorkflow(RunIntake):
@@ -103,7 +93,7 @@ class HocRequirementWorkflow(RunIntake):
         state.clear()
         state.update(current_state)
         existing_artifacts = self._normalized_artifacts(state)
-        setup = state.get("run_setup")
+        setup, values = state.get("run_setup"), run_values(state, self.settings)
         markdown = run_markdown_requirement(
             settings=self.settings,
             store=self.store,
@@ -113,6 +103,8 @@ class HocRequirementWorkflow(RunIntake):
             step_review=self.requirement_step_review,
             phase_worker_config=state.get("phase_worker_config"),
             setup_default=default_setup(self.settings) if setup and "route" not in setup else None,
+            reviews=values["requirement_reviews"],
+            agent_answers=values["questions_by"] == "agent",
         )
         return self._finish_markdown_requirement(
             state=state, source=source, markdown=markdown, artifacts=existing_artifacts,
@@ -139,24 +131,34 @@ class HocRequirementWorkflow(RunIntake):
         self.store.write_state(state)
         return state
 
-    def choose_run_setup(self, *, run_id: str, choice: str, chosen_by: str) -> dict[str, object]:
-        """Record how the owner wants this run to work, then go on with Phase 1."""
+    def choose_run_setup(
+        self, *, run_id: str, choice: str, chosen_by: str, route: str | None = None, values: dict[str, str] | None = None,
+    ) -> dict[str, object]:
+        """Record how the owner wants this run to work, then go on with Phase 1. A custom choice names the route and
+        the settings that differ from it."""
 
         state = self.store.read_state(run_id)
         checkpoint = state.get("pending_checkpoint")
         if state.get("status") != "waiting_run_setup" or not isinstance(checkpoint, dict):
             raise HarnessError("run_setup_not_ready", f"Run is not waiting for a run setup: {run_id}", run_id=run_id)
         require_phase_worker_pin(state.get("phase_worker_config"), run_id=run_id)
-        if choice not in {"proposal", "default"}:
-            raise HarnessError("run_setup_choice_invalid", "choice must be proposal or default.", run_id=run_id)
+        if choice not in {"proposal", "default", "custom"}:
+            raise HarnessError("run_setup_choice_invalid", "choice must be proposal, default or custom.", run_id=run_id)
+        if choice != "custom" and (route or values):
+            raise HarnessError("run_setup_choice_invalid", "route and values belong to the custom choice.", run_id=run_id)
         if choice == "proposal" and not checkpoint["proposal"]:
             raise HarnessError("run_setup_choice_invalid", "This run has no valid proposal; choose default.", run_id=run_id)
-        setup = checkpoint["proposal"]["setup"] if choice == "proposal" else checkpoint["default"]
-        if setup != checkpoint["default"]:
-            # shortcut: only today's process runs; the other setups arrive with slices R2 and R3 of the run setup plan.
+        if choice == "custom":
+            try:
+                setup = owner_setup(str(route), values or {}, presets(checkpoint["default"]["values"]))
+            except ValueError as exc:
+                raise HarnessError("run_setup_choice_invalid", str(exc), run_id=run_id) from exc
+        else:
+            setup = checkpoint["proposal"]["setup"] if choice == "proposal" else checkpoint["default"]
+        if setup["route"] == ROUTES[0]:
+            # shortcut: the one-turn flow arrives with slice R3 of the run setup plan.
             raise HarnessError(
-                "run_setup_not_supported", f"The {setup['route']} setup of this proposal cannot run yet; choose default.",
-                run_id=run_id,
+                "run_setup_not_supported", f"The {setup['route']} route cannot run yet; choose another one.", run_id=run_id,
             )
         now = utc_now_iso()
         state.update(
@@ -186,6 +188,7 @@ class HocRequirementWorkflow(RunIntake):
                 "pending_checkpoint": {
                     "checkpoint": "requirement_markdown_questions",
                     "questions": pending.questions,
+                    "settled": pending.settled,  # the agent's own choices; the owner may still change them
                     **({"review_limit_reached": pending.review_limit_reached} if pending.review_limit_reached else {}),
                 },
                 "allowed_next_actions": list(ALLOWED_MARKDOWN_QUESTION_ACTIONS),
@@ -231,6 +234,7 @@ class HocRequirementWorkflow(RunIntake):
         latest = {**artifacts, **markdown.artifacts, "requirement_trace": self.store.relative(path)}
         open_questions = [str(item["id"]) for item in trace["questions"] if item.get("status") == "open"]
         state = self.store.read_state(run_id)
+        reviewed = run_values(state, self.settings)["requirement_reviews"] > 0
         state.update(
             {
                 "updated_at": utc_now_iso(),
@@ -255,6 +259,7 @@ class HocRequirementWorkflow(RunIntake):
                 "summary_for_user": (
                     "Requirement (Markdown + trace) đã sẵn sàng để anh xem; duyệt thì Design Markdown (H-OC) bắt đầu."
                     + (_MARKDOWN_REVIEW_LIMIT_SUMMARY if markdown.review_limit_reached else "")
+                    + ("" if reviewed else _NOT_REVIEWED_SUMMARY)
                 ),
             }
         )
@@ -271,7 +276,8 @@ class HocRequirementWorkflow(RunIntake):
         """Store one batch of owner answers for a Markdown run, then let the Refiner write them into the draft.
 
         A question left blank takes its recommended option (or the suggested answer); one without either must be
-        answered. An answer that names an option key is stored as that option's text.
+        answered. An answer that names an option key is stored as that option's text. The owner may also answer a
+        question the agent had settled itself; the others keep the agent's choice.
         """
 
         state = self.store.read_state(run_id)
@@ -288,14 +294,16 @@ class HocRequirementWorkflow(RunIntake):
             )
         require_phase_worker_pin(state.get("phase_worker_config"), run_id=run_id)
         questions = [item for item in checkpoint.get("questions", []) if isinstance(item, dict)]
-        unknown = sorted(set(answers) - {str(item.get("id")) for item in questions})
+        settled = checkpoint.get("settled", [])
+        unknown = sorted(set(answers) - {str(item.get("id")) for item in [*questions, *settled]})
         if unknown:
             raise HarnessError(
                 "requirement_answers_invalid", f"Unknown question IDs: {', '.join(unknown)}.", run_id=run_id,
             )
         answered_at = utc_now_iso()
         records = []
-        for question in questions:
+        changed = [item for item in settled if str(answers.get(str(item["id"])) or "").strip()]
+        for question in [*questions, *changed]:
             ident = str(question["id"])
             submitted = str(answers.get(ident) or "").strip()
             if submitted:

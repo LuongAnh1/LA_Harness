@@ -150,6 +150,7 @@ class _Turns:
                     "work so far is in the worktree. Finish the same task and end your answer exactly as it asks.")
                 if not task.startswith(_INTERRUPT):
                     task = _INTERRUPT + "\n\n" + task
+            sent = f"{self.ctx.document_note}\n\n{task}" if self.ctx.document_note else task
             timeout = max(self.ctx.timeout, _UX_TURN_TIMEOUT) if role == "ux" else self.ctx.timeout
             if env is not None:
                 session = lambda _root: nullcontext(env)  # noqa: E731 - the caller's open session
@@ -163,10 +164,10 @@ class _Turns:
                     kind == "finding_tests" or (kind == "fix" and (self._unfinished(actor) or {}).get("finding_tests")))
                 seed_session = self.ctx.seed_test_session if finding_writer and not format_only else None
                 with session(root) as turn_env, (seed_session(root) if seed_session else nullcontext({})) as seed_env:
-                    reply = self.ctx.worker.turn(role=role, root=root, task=task, timeout=timeout,
+                    reply = self.ctx.worker.turn(role=role, root=root, task=sent, timeout=timeout,
                                                  read_only=read_only, env={**turn_env, **seed_env}, continuation=continuation, **machine)
             else:
-                reply = self.ctx.worker.turn(role=role, root=root, task=task, timeout=timeout,
+                reply = self.ctx.worker.turn(role=role, root=root, task=sent, timeout=timeout,
                                              read_only=read_only, continuation=continuation, **machine)
             if reply.outside:
                 raise _Stopped("G13 outside worktree: " + ", ".join(reply.outside))

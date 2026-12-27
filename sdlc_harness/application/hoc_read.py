@@ -11,6 +11,7 @@ import re
 import stat
 
 from ..agents.design.trace import units
+from ..agents.requirement.run_setup import presets, setting_options
 from ..agents.requirement.trace import defined_ids
 from ..core.config import load_settings
 from ..core.config_schema import CONFIG_SECTIONS, config_field_index, typed_config_value
@@ -258,9 +259,13 @@ def _sent_turns(run):
     return sorted(turns, key=lambda turn: turn["started"])
 
 
+def _instant(text):
+    return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+
+
 def _turn_of_call(turns, event):
     """The stored turn a finished call measured: the last one of its role that started before the call ended."""
-    ended = datetime.fromisoformat(event["timestamp"].replace("Z", "+00:00")).timestamp()
+    ended = _instant(event["timestamp"])
     return next((t for t in reversed(turns) if t["role"] == event["data"].get("role") and t["started"] <= ended), None)
 
 
@@ -314,7 +319,10 @@ def _phase_facts(run, phase):
         return {"units": len(units(text)), "revisions": len(flow.get("revisions", []))}
     if phase == "plan":
         graph = _phase_documents(run, phase)["graph"]
-        return {"agents": graph["k"], "groups": len(graph["groups"])} if graph else {}
+        state = _json(run, "state.json")
+        mode = ((state.get("hoc_execution") or {}).get("config") or {}).get("mode")
+        serial = mode == "a" or not mode and ((state.get("run_setup") or {}).get("values") or {}).get("execution") == "serial"
+        return {"agents": 1 if serial else graph["k"], "groups": len(graph["groups"])} if graph else {}
     return {}
 
 
@@ -400,7 +408,26 @@ def _summary(run, state):
                                "kind": cp.get("type") or cp.get("checkpoint")} if cp else None,
         "owner_interventions": len(state.get("recoveries") or []),
         "acceptance_enabled": bool(state.get("acceptance_lane_config") or state.get("acceptance_lane")),
+        "route": (state.get("run_setup") or {}).get("route"),
     }
+
+
+# Where Phase 1 and 2 store the decisions an owner sees at the approval; a skipped approval leaves them unseen.
+_APPROVAL_TRACES = {"requirement_approval": "artifacts/requirement_trace_v1_r1.json",
+                    "design_approval": "artifacts/design_trace_v1_r1.json"}
+
+
+def _checkpoint_view(state):
+    """The open checkpoint, with what the page needs to let the owner edit a run setup or judge skipped approvals."""
+    cp = state.get("pending_checkpoint")
+    if not cp:
+        return cp
+    if cp.get("checkpoint") == "run_setup":
+        return {**cp, "routes": presets(cp["default"]["values"]), "options": setting_options()}
+    if cp.get("type") == "hoc_execution_review":
+        skipped = {row["type"] for row in (state.get("run_setup") or {}).get("skipped_approvals", [])}
+        return {**cp, "unseen": [ref for kind, ref in _APPROVAL_TRACES.items() if kind in skipped]}
+    return cp
 
 
 def _turns(run):
@@ -552,7 +579,7 @@ class HocReadService:
         state = _json(run, "state.json")
         return self._public({"run_id": run.name, "status": state.get("status"), "writable": self._writable(run),
                              "allowed_next_actions": state.get("allowed_next_actions") or [],
-                             "pending_checkpoint": state.get("pending_checkpoint")}, preview=False)
+                             "pending_checkpoint": _checkpoint_view(state)}, preview=False)
 
     def rerun_commits(self, run_id, kind):
         if kind not in ("qa", "ux"):
@@ -610,6 +637,7 @@ class HocReadService:
             add_files(_path(run, dirname), "execution")
         return self._public({**_summary(run, state), "run_locked": _run_locked(run), "preview": _preview(run),
                              "stop_request": _json(run, "stop_request.json"), "writable": self._writable(run),
+                             "run_setup": state.get("run_setup"),
                              **{key: state.get(key) for key in ("allowed_next_actions", "last_error", "recoveries", "hoc_call_active")},
                              "phases": phases, "flow": _json(run, "hoc_execution/flow_v1.json")})
 
@@ -621,12 +649,19 @@ class HocReadService:
         for turn in sent:
             by_role.setdefault(turn["role"], []).append(turn)
         phases = {p: {"status": _phase_status(state, p), "facts": _phase_facts(run, p), **_total()} for p in _PHASES}
-        story, counts = [], {}
+        story, counts, opened = [], {}, {}
+        skipped = list((state.get("run_setup") or {}).get("skipped_approvals", []))
         for _, event in _rows(run, "events.jsonl"):
             data, at = event.get("data") or {}, event.get("timestamp")
             if event.get("type") in _PROGRESS_EVENTS:
                 story.append({"at": at, "type": event["type"], "status": event.get("status"),
                               "previous_status": data.get("previous_status"), "checkpoint_type": data.get("checkpoint_type")})
+                if event["type"] == "checkpoint_opened":
+                    opened[data.get("checkpoint_id")] = story[-1]
+                elif event["type"] == "checkpoint_approved" and skipped and at and (
+                        skipped[0]["checkpoint_id"] == data.get("checkpoint_id") and _instant(skipped[0]["at"]) <= _instant(at)):
+                    skipped.pop(0)
+                    story[-1]["by_setup"] = opened.get(data.get("checkpoint_id"), {})["by_setup"] = True
             elif event.get("type") == "codex_call_completed" and at:
                 phase, role = _phase(event.get("phase") or ""), data.get("role")
                 if phase:

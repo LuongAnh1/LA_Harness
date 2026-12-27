@@ -287,6 +287,16 @@ def test_base_pauses_then_runs_wave_after_review_and_repair(workspace, verdict):
     assert flow.run_hoc_execution(replace(ctx, pause_after_base=False)).status == "wave_done"
 
 
+def test_a_run_without_base_review_says_so_and_puts_the_note_before_every_task(workspace):
+    ctx = replace(context(workspace, pause=True), base_review=False, document_note="Note on this run: nobody checked it.")
+    assert flow.run_hoc_execution(ctx).status == "base_review_pending"
+    report = json.loads(record(ctx, "base_report_v1.json").read_bytes())
+    assert (report["reviewed"], report["findings"], report["recheck"]) == (False, [], None)
+    assert [role for role, _, _ in ctx.worker.calls] == ["base"]
+    assert flow.run_hoc_execution(replace(ctx, pause_after_base=False)).status == "wave_done"
+    assert all(task.startswith("Note on this run: nobody checked it.\n\n") for _, task, _ in ctx.worker.calls)
+
+
 def test_base_review_explanation_skips_recheck(workspace):
     def worker(role, root, task, read_only):
         if role == "reviewer-base":

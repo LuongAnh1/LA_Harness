@@ -211,12 +211,40 @@ class DesignFlowTests(unittest.TestCase):
         self.patch.stop()
         self.tmp.cleanup()
 
-    def run_flow(self, review: dict[str, object]):
+    def run_flow(self, review: dict[str, object], **setup):
         return flow.run_markdown_design(
             settings=self.settings, phase_worker_config=pin_phase_worker(self.settings), store=self.store, run_id=RUN_ID,
             requirement_markdown="# Requirements\n", requirement_trace=TRACE,
-            component_roots={}, step_review=review,
+            component_roots={}, step_review=review, **setup,
         )
+
+    def test_a_run_without_design_reviews_goes_from_the_frame_check_to_the_trace(self) -> None:
+        result = self.run_flow({"enabled": False}, reviews=0)
+        self.assertEqual([kind for kind, _ in FakeWorker.calls], ["draft", "frame", "convert", "json-fix"])
+        self.assertEqual((result.open_findings, result.minor_findings, result.unreviewed_revision), ([], [], None))
+        self.assertFalse(result.consolidation_skipped)
+        before = len(FakeWorker.calls)
+        self.assertEqual(self.run_flow({"enabled": False}, reviews=0), result)
+        self.assertEqual(len(FakeWorker.calls), before)
+
+    def test_one_design_review_ends_with_a_revision_that_is_reported_as_unreviewed(self) -> None:
+        turn = FakeWorker.turn
+
+        def only_revision(worker, *, task, **kwargs):
+            if "resolves these findings: F-1" in task:  # the fake's own case expects a second round to follow
+                assert "not reviewed again" in task
+                (worker.root / "docs/sdlc-local/design.md").write_text(FINAL, encoding="utf-8")
+                (worker.root / kwargs["output_ref"]).write_text("- F-1: fixed - U-2 takes a row lock\n", encoding="utf-8")
+                FakeWorker.calls.append(("revise-1", kwargs["role"]))
+                return LlmCompletion(content=kwargs["output_ref"], finish_reason="stop"), "ses_designer"
+            return turn(worker, task=task, **kwargs)
+
+        with patch.object(FakeWorker, "turn", only_revision):
+            result = self.run_flow({"enabled": False}, reviews=1)
+        kinds = [kind for kind, _ in FakeWorker.calls]
+        self.assertEqual(sorted(kinds), sorted(["draft", "frame", "group", "global", "final-1", "revise-1", "convert", "json-fix"]))
+        self.assertEqual(result.open_findings, ["F-1"])
+        self.assertEqual((result.unreviewed_revision["revision"], result.unreviewed_revision["reviewed"]), (1, False))
 
     def test_owner_stop_in_design_remains_resumable(self):
         trace = self.store.write_json_artifact(RUN_ID, "req.json", TRACE)

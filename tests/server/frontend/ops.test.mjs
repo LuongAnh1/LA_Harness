@@ -385,7 +385,7 @@ test("turn window puts the document, commands and prompt in panels and escapes t
   assert.match(await view({ active: true, started_at: "2026-01-01T00:00:00Z" }), /data-since="2026-01-01T00:00:00Z"[\s\S]*chưa làm xong/);
 });
 
-const { actionContent, answerSummary, approvalMatches, releaseRun, shortArguments, startPreview } = await import(opsModule("actions.js"));
+const { actionContent, answerSummary, approvalMatches, chosenSetup, releaseRun, setupOffers, setupSummary, shortArguments, startPreview } = await import(opsModule("actions.js"));
 const ownerQuestions = [
   { id: "Q-1", question: "Có <b>nháp</b>?", category: "<scope>", proposed_blocking: true, recommended_option: "A",
     options: [{ key: "A", answer: "Có" }, { key: "B", answer: "<Chưa>" }] },
@@ -438,11 +438,56 @@ test("renders escaped owner questions, restores choices and text, and isolates r
   assert.match(String(actionContent(pending, [], draft, "resume_execution")), /class="primary" disabled/);
 });
 
-test("offers the default run setup and shows the proposal it comes from", () => {
+const fullSetup = { requirement_reviews: 2, questions_by: "owner", design_reviews: 2, stop_requirement: true, stop_design: true, stop_plan: true, qa: true };
+const lightSetup = { requirement_reviews: 0, questions_by: "owner", design_reviews: 0, stop_requirement: false, stop_design: false, stop_plan: false, qa: true };
+const setupOptions = { requirement_reviews: [0, 1, 2], questions_by: ["owner", "agent"], design_reviews: [0, 1, 2],
+  stop_requirement: [true, false], stop_design: [true, false], stop_plan: [true, false], qa: [true, false] };
+const setupCheckpoint = proposal => ({ checkpoint: "run_setup", questions: [], options: setupOptions, proposal,
+  routes: { one_turn: { requirement_reviews: 0 }, final_review: lightSetup, full: fullSetup }, default: { route: "full", values: fullSetup } });
+
+test("sends the owner's run setup: an offer as it is, or every value once one is changed", () => {
+  const cp = setupCheckpoint({ route: "final_review", why: "Nhỏ.", changes: [], setup: { route: "final_review", values: { ...lightSetup, design_reviews: 1 } } });
+  assert.deepEqual(setupOffers(cp).map(o => o.key), ["proposal", "default", "final_review"]);
+  assert.deepEqual(chosenSetup(cp, new Map()).args, { choice: "proposal" });
+  assert.deepEqual(chosenSetup(cp, new Map([["setup", "default"], ["setup-default-qa", "true"]])).args, { choice: "default" });
+  const draft = new Map([["setup", "default"], ["setup-default-design_reviews", "0"], ["setup-default-stop_plan", "false"], ["setup-proposal-qa", "false"]]);
+  assert.deepEqual(chosenSetup(cp, draft).args, { choice: "custom", route: "full", values: { requirement_reviews: "2", questions_by: "owner",
+    design_reviews: "0", stop_requirement: "true", stop_design: "true", stop_plan: "false", qa: "true" } });
+  assert.match(setupSummary(cp, draft), /Chạy kiểu Đầy đủ\. Harness không dừng để duyệt kế hoạch\. Chủ dự án vẫn duyệt kết quả cuối/);
+  assert.match(setupSummary(cp, new Map([["setup-proposal-questions_by", "agent"]])), /không dừng để duyệt yêu cầu, thiết kế, kế hoạch\. Agent tự trả lời/);
+  assert.equal(chosenSetup(cp, new Map([["setup", "final_review"]])).args.choice, "custom");
+});
+
+test("never offers a one-turn run and offers equal setups once", () => {
+  const cp = setupCheckpoint({ route: "one_turn", why: "Một dòng.", signs: {}, setup: { route: "one_turn", values: { requirement_reviews: 0 } } });
+  assert.deepEqual(setupOffers(cp).map(o => o.key), ["default", "final_review"]);
+  const body = String(actionContent({ writable: true, run_id: "r", status: "waiting_run_setup", allowed_next_actions: ["choose_run_setup"], pending_checkpoint: cp }, [], new Map()));
+  assert.match(body, /chưa chạy được/);
+  assert.match(body, /value="default"\s+checked/);
+  assert.match(body, /data-setup="final_review" hidden/);
+  assert.match(body, /<option value="2" selected>2<\/option>/);
+  const same = setupCheckpoint({ route: "full", why: "Rộng.", setup: { route: "full", values: { ...fullSetup } } });
+  assert.deepEqual(setupOffers(same).map(o => o.key), ["proposal", "final_review"]);
+});
+
+test("lists what the agent settled itself and sends only the changed ones", () => {
+  const settled = [{ id: "Q-9", question: "Tiêu đề trùng <b>?", proposed_disposition: "agent_default", why_it_is_safe: "Không ai thiệt.",
+    recommended_option: "A", options: [{ key: "A", answer: "409" }, { key: "B", answer: "422" }] }];
+  const pending = { writable: true, run_id: "r", status: "waiting_requirement_clarification", allowed_next_actions: ["answer_markdown_questions"],
+    pending_checkpoint: { questions: ownerQuestions.slice(0, 1), settled } };
+  const body = String(actionContent(pending, [], new Map()));
+  assert.match(body, /Agent đã tự chọn \(1\)[\s\S]*Tiêu đề trùng &lt;b&gt;[\s\S]*Vì sao agent tự chọn: Không ai thiệt/);
+  assert.deepEqual({ ...answerSummary(settled, new Map()).answers }, {});
+  assert.deepEqual({ ...answerSummary(settled, new Map([["choice-Q-9", "B"]])).answers }, { "Q-9": "B" });
+  pending.pending_checkpoint.settled = [];
+  assert.doesNotMatch(String(actionContent(pending, [], new Map())), /Agent đã tự chọn/);
+});
+
+test("shows the proposal and the signs it comes from", () => {
   const sign = { finding: "<b>Một trang</b>", files: ["apps/web/Page.tsx"] };
   const pending = { writable: true, run_id: "r", status: "waiting_run_setup", allowed_next_actions: ["choose_run_setup", "get_status"],
-    pending_checkpoint: { checkpoint: "run_setup", questions: [{ id: "Q-1", title: "Mã lỗi", question: null }],
-      proposal: { route: "final_review", why: "Nhỏ.", why_not_lighter: "Thiếu QA.", signs: { change_scope: sign } } } };
+    pending_checkpoint: { ...setupCheckpoint({ route: "final_review", why: "Nhỏ.", why_not_lighter: "Thiếu QA.", signs: { change_scope: sign },
+      setup: { route: "final_review", values: lightSetup } }), questions: [{ id: "Q-1", title: "Mã lỗi", question: null }] } };
   let body = String(actionContent(pending, [], new Map()));
   for (const text of [/Agent đề xuất: Review cuối\. Nhỏ\./, /Vì sao không nhẹ hơn:<\/strong> Thiếu QA\./, /Phạm vi sửa/, /&lt;b&gt;Một trang/, /apps\/web\/Page\.tsx/, /<li>Mã lỗi<\/li>/])
     assert.match(body, text);
@@ -459,7 +504,7 @@ test("shows the consequence for each checkpoint and scopes confirmation to its I
     ["requirement_approval", "Harness chuyển sang giai đoạn 2, Thiết kế, và gọi agent ngay."],
     ["design_approval", "Harness chuyển sang giai đoạn 3, Lập kế hoạch, và gọi agent ngay."],
     ["implementation_plan_review", "Harness khóa bản yêu cầu, thiết kế, kế hoạch và cấu hình, rồi bắt đầu viết mã ngay."],
-    ["hoc_base_review", "Các agent bắt đầu viết mã song song trên phần nền này."],
+    ["hoc_base_review", "Agent bắt đầu viết mã trên phần nền này."],
     ["hoc_execution_review", "Lần chạy hoàn thành, không gọi thêm agent."],
     ["other", "Harness chạy bước tiếp theo."],
   ]) {
@@ -726,6 +771,10 @@ test("the story names known steps, keeps unknown ones and escapes everything", (
 test("names the run setup stop in the story of a run", () => {
   assert.equal(storyRow({ type: "checkpoint_opened", checkpoint_type: "run_setup" }).title, "Dừng lại, chờ chủ dự án chọn cách chạy");
   assert.equal(storyRow({ type: "checkpoint_approved", checkpoint_type: "run_setup" }).title, "Đã chọn cách chạy");
+  assert.equal(storyRow({ type: "checkpoint_opened", checkpoint_type: "design_approval", by_setup: true }), null);
+  const passed = storyRow({ type: "checkpoint_approved", checkpoint_type: "design_approval", by_setup: true });
+  assert.equal(passed.who, "Harness");
+  assert.match(passed.title, /không dừng để duyệt thiết kế theo cách chạy đã chọn/);
 });
 
 test("the home page introduces the phases and shows only runs that run or need this owner", async () => {

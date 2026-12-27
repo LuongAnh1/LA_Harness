@@ -87,14 +87,7 @@ class _BaseStage:
         self._stage_start("S2")
         findings = self.record.get("base_findings")
         if findings is None:
-            diff = git._git(self.h, "diff", "--no-ext-diff", previous, "HEAD", "--").stdout.decode("utf-8", errors="replace")
-            ref = self.ctx.worktrees.stage_local_file(None, name="base.diff", text=diff)
-            units = actor.units["base"]
-            _, findings = self._formatted(
-                actor, "reviewer-base", self.h, "reviewer-base",
-                reviewer_base_packet(units, ref, test_first_ref=self._stage_test_first(base=True)),
-                lambda text: parse_base_review(text, units, self.ctx.known_ids), read_only=True,
-            )
+            findings = self._review_base(actor, previous) if self.ctx.base_review else []
             self._save(base_findings=findings)
         disposition = self.record.get("base_disposition")
         if findings and disposition is None:
@@ -113,10 +106,20 @@ class _BaseStage:
         self.ctx.store._write_json(self.report_path, {
             "schema": "hoc_base_report_v1", "approval_commit": previous, "base_commit": tip, "diff_stat": diff_stat,
             "gate_results": [event["gate"] for event in self._actor_events(actor, "TurnChecked") if "gate" in event],
-            "findings": findings, "disposition": disposition, "recheck": recheck,
+            "reviewed": self.ctx.base_review, "findings": findings, "disposition": disposition, "recheck": recheck,
         })
         self._save(base_commit=tip)
         self._stage_finish("S2")
+
+    def _review_base(self, actor: _Actor, previous: str) -> list[dict[str, object]]:
+        diff = git._git(self.h, "diff", "--no-ext-diff", previous, "HEAD", "--").stdout.decode("utf-8", errors="replace")
+        ref = self.ctx.worktrees.stage_local_file(None, name="base.diff", text=diff)
+        units = actor.units["base"]
+        return self._formatted(
+            actor, "reviewer-base", self.h, "reviewer-base",
+            reviewer_base_packet(units, ref, test_first_ref=self._stage_test_first(base=True)),
+            lambda text: parse_base_review(text, units, self.ctx.known_ids), read_only=True,
+        )[1]
 
     def _recheck_base_repair(self, actor, findings, head: str) -> dict[str, object] | None:
         repaired = next((row["sha"] for row in reversed(self._actor_events(actor, "TurnChecked"))

@@ -61,6 +61,9 @@ class HocExecutionContext:
     gate_factory: Callable[..., Callable[[Path], git.GateResult]]
     timeout: int = 1800
     pause_after_base: bool = False
+    base_review: bool = True
+    # Put before every task when the run setup skipped the checks its text takes for granted (run_setup.document_note).
+    document_note: str = ""
     new_design_files: Collection[str] = ()
     integration_facts: str = ""
     plan_report: str = ""

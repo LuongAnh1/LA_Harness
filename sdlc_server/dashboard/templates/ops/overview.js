@@ -48,9 +48,9 @@ export function nowCard(ctx, run, progress, name = "") {
 function facts(phase, data, run) {
   const f = data.facts;
   if (phase === "requirement") return [f.criteria != null && `${f.criteria} tiêu chí chấp nhận`,
-    f.questions != null && `${f.questions} câu hỏi, ${f.answered ? "đã trả lời" : "chưa trả lời"}`, f.reviews && `${f.reviews} lần đánh giá`];
+    f.questions != null && `${f.questions} câu hỏi, ${run.run_setup?.values?.questions_by === "agent" ? "agent tự trả lời" : f.answered ? "đã trả lời" : "chưa trả lời"}`, f.reviews && `${f.reviews} lần đánh giá`];
   if (phase === "design") return [f.units != null && `${f.units} đơn vị thiết kế`, f.revisions && `${f.revisions} lần sửa sau đánh giá`];
-  if (phase === "plan") return [f.agents != null && `${f.agents} agent làm song song`, f.groups != null && `${f.groups} nhóm việc`];
+  if (phase === "plan") return [f.agents != null && (f.agents === 1 ? "một agent làm lần lượt" : `${f.agents} agent làm song song`), f.groups != null && `${f.groups} nhóm việc`];
   return [run.stage && data.status === "current" && stageLabel(run.stage)];
 }
 
@@ -71,6 +71,8 @@ export function storyRow(event) {
       title: done(event) + (event.number > 1 ? ` lần ${event.number}` : "") + (verdict ? ": " + verdict : "") };
   }
   if (event.type === "workflow_created") return { tone: "ok", who: "Harness", title: "Nhận use case và bắt đầu" };
+  if (event.by_setup) return event.type === "checkpoint_opened" ? null
+    : { tone: "ok", who: "Harness", title: `Đi tiếp, không dừng để ${checkpointLabel(event.checkpoint_type)} theo cách chạy đã chọn` };
   if (event.type === "checkpoint_opened") return { tone: "wait", who: "Harness", title: "Dừng lại, chờ chủ dự án " + checkpointLabel(event.checkpoint_type) };
   if (event.type === "checkpoint_approved") return { tone: "owner", who: "Chủ dự án", title: "Đã " + checkpointLabel(event.checkpoint_type) };
   if (event.type === "hoc_execution_stopped") return { tone: "bad", who: "Harness", title: "Phần thực thi dừng lại" };

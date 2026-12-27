@@ -98,9 +98,9 @@ class MarkdownQuestionsPending(Exception):
     """Phase 1 waits for one batch of owner answers."""
 
     def __init__(self, questions: list[dict[str, object]], artifacts: dict[str, str],
-                 review_limit_reached: dict[str, dict[str, object]]):
+                 review_limit_reached: dict[str, dict[str, object]], settled: list[dict[str, object]] = ()):
         super().__init__(f"{len(questions)} question(s) wait for the owner.")
-        self.questions = questions
+        self.questions, self.settled = questions, list(settled)
         self.artifacts = artifacts
         self.review_limit_reached = review_limit_reached
 
@@ -130,8 +130,10 @@ def label_mismatches(markdown: str, trace: dict[str, object]) -> list[str]:
     ]
 
 
-def question_file_issues(questions: object, markdown: str) -> list[str]:
-    """Mechanical checks of the questions file against the reviewed document (IDs, labels, answer shape)."""
+def question_file_issues(questions: object, markdown: str, *, agent_answers: bool = False) -> list[str]:
+    """Mechanical checks of the questions file against the reviewed document (IDs, labels, answer shape).
+
+    With `agent_answers` nobody asks the owner, so every open question must carry the answer it gets."""
 
     if not isinstance(questions, list) or not all(isinstance(item, dict) for item in questions):
         return ['The file must be one object {"questions": [ ... ]} whose entries are objects.']
@@ -181,6 +183,8 @@ def question_file_issues(questions: object, markdown: str) -> list[str]:
             or item.get("reversible") is not True
         ):
             issues.append(f"{ident}: agent_default needs a suggested answer, why_it_is_safe and reversible true.")
+        if agent_answers and disposition == "human_required" and not (item.get("suggested_answer") or recommended):
+            issues.append(f"{ident}: the owner left the questions to you, so set recommended_option or suggested_answer.")
     return issues
 
 
@@ -343,6 +347,7 @@ def _json_issues(raw_text: str, check: Callable[[object], list[str]]) -> list[st
 def _questions_issues(raw_text: str, data: dict, _repo_file_exists: Callable[[str], bool]) -> list[str]:
     return _json_issues(raw_text, lambda output: question_file_issues(
         output.get("questions") if isinstance(output, dict) else None, data["markdown"],
+        agent_answers=data.get("agent_answers", False),
     ))
 
 
@@ -387,12 +392,13 @@ def agent_decisions(
     return decided, answers
 
 
-def agent_defaults(questions: list[dict[str, object]]) -> list[dict[str, object]]:
-    """The default each agent_default question carries, in the shape of a stored answer."""
+def agent_defaults(questions: list[dict[str, object]], *, agent_answers: bool = False) -> list[dict[str, object]]:
+    """The default each agent_default question carries, in the shape of a stored answer. With `agent_answers` the
+    questions meant for the owner take the Refiner's own recommendation the same way."""
 
     defaults = []
     for question in questions:
-        if question.get("proposed_disposition") != "agent_default":
+        if question.get("proposed_disposition") not in (("agent_default", "human_required") if agent_answers else ("agent_default",)):
             continue
         options = {str(option.get("key")): option for option in question.get("options") or [] if isinstance(option, dict)}
         chosen = options.get(str(question.get("recommended_option")))
@@ -460,15 +466,18 @@ def run_markdown_requirement(
     step_review: dict[str, object],
     phase_worker_config: dict[str, str] | None = None,
     setup_default: dict[str, object] | None = None,
+    reviews: int = REVIEW_REPAIR_LIMIT,
+    agent_answers: bool = False,
 ) -> MarkdownRequirementResult:
-    """`setup_default` holds the current configuration while the owner still has to choose how to run."""
+    """`setup_default` holds the current configuration while the owner still has to choose how to run. `reviews` is the
+    most review-and-revise rounds of each loop; `agent_answers` settles the open questions without the owner."""
 
     with event_scope(runtime_root=store.runtime_root, command="requirement-markdown", run_id=run_id):
         update_current_state(phase="requirement_drafting", status="requirement_drafting")
         flow = _MarkdownFlow(
             settings=settings, store=store, run_id=run_id, source=source,
             catalog=catalog, step_review=step_review, phase_worker_config=phase_worker_config,
-            setup_default=setup_default,
+            setup_default=setup_default, reviews=reviews, agent_answers=agent_answers,
         )
         write_phase_manifest(store, settings, run_id, "requirement", models=phase_worker_config or {},
                              started_mid_phase=store.artifact_path(run_id, FLOW_RECORD).exists())
@@ -476,6 +485,9 @@ def run_markdown_requirement(
 
 
 class _MarkdownFlow:
+    reviews = REVIEW_REPAIR_LIMIT
+    agent_answers = False
+
     def __init__(
         self,
         *,
@@ -487,8 +499,11 @@ class _MarkdownFlow:
         step_review: dict[str, object],
         phase_worker_config: dict[str, str] | None,
         setup_default: dict[str, object] | None = None,
+        reviews: int = REVIEW_REPAIR_LIMIT,
+        agent_answers: bool = False,
     ):
         self.store, self.run_id = store, run_id
+        self.reviews, self.agent_answers = reviews, agent_answers
         self.setup_default, self.project_profile_id = setup_default, settings.project_profile_id
         self.worker = phase_worker(settings, run_id=run_id, pin=phase_worker_config)
         # The Reviewer judges the Refiner's work, so it runs on the stronger evaluation model.
@@ -526,14 +541,18 @@ class _MarkdownFlow:
             "requirement_markdown_questions": questions_artifact,
             "requirement_markdown_draft": final_artifact,
         }
-        asked = [item for item in questions if item["proposed_disposition"] == "human_required"]
-        answers = self._read_answers(asked)
+        asked = [] if self.agent_answers else [
+            item for item in questions if item["proposed_disposition"] == "human_required"]
+        settled = [item for item in questions if item["proposed_disposition"] == "agent_default"]
+        answers = self._read_answers(asked, settled)
         if asked and answers is None:
-            raise MarkdownQuestionsPending(asked, artifacts, review_limit_reached)
+            raise MarkdownQuestionsPending(asked, artifacts, review_limit_reached, settled)
         if answers:
             artifacts["requirement_markdown_answers"] = self.store.relative(self.store.artifact_path(self.run_id, ANSWERS_RECORD))
         # Agent defaults are written into the document and recorded as decisions too, so the trace shows every choice.
-        applied = [*(answers or []), *agent_defaults(questions)]
+        by_owner = {str(answer["question_id"]) for answer in answers or []}
+        applied = [*(answers or []), *agent_defaults([item for item in questions if str(item["id"]) not in by_owner],
+                                                     agent_answers=self.agent_answers)]
         if applied:
             answered_checks = {**draft_checks, "questions": questions}
             if "answered" not in self.record:
@@ -660,17 +679,20 @@ class _MarkdownFlow:
         draft_ref: str,
         check_input: dict,
     ) -> dict[str, object] | None:
-        """Review until acceptance or the last mechanically checked revision."""
+        """Review until acceptance or the last mechanically checked revision. A run without reviews keeps the machine
+        checks."""
 
         while True:
             current = self._settle_frame(stage, rounds, draft_ref, check_input)
+            if not self.reviews:
+                return None
             revisions = sum(item.get("kind") == "revise" for item in rounds)
             review = current.get("review")
-            if not review and revisions < REVIEW_REPAIR_LIMIT:
+            if not review and revisions < self.reviews:
                 review = self._review(stage, rounds, current, source_ref, draft_ref)
             if review and review["status"] == "ok":
                 return None
-            if revisions >= REVIEW_REPAIR_LIMIT:
+            if revisions >= self.reviews:
                 feedback = review or next(item["review"] for item in reversed(rounds[:-1]) if item.get("review"))
                 limit = {
                     "revision": revisions,
@@ -817,7 +839,8 @@ class _MarkdownFlow:
         attempts = self._json_file(
             key="questions", prefix="requirement-markdown-questions", label="Requirement Refiner questions file",
             file_prefix="questions", artifact_stem="requirement_markdown_questions", first_prompt=prompt,
-            draft_ref=draft_ref, checker=_questions_issues, check_input={"markdown": draft_text},
+            draft_ref=draft_ref, checker=_questions_issues,
+            check_input={"markdown": draft_text, "agent_answers": self.agent_answers},
             error_code="requirement_questions_invalid",
         )
         return str(attempts[-1]["artifact"])
@@ -943,14 +966,20 @@ class _MarkdownFlow:
                 )
         return receipt
 
-    def _read_answers(self, asked: list[dict[str, object]]) -> list[dict[str, str]] | None:
+    def _read_answers(
+        self, asked: list[dict[str, object]], settled: list[dict[str, object]] = (),
+    ) -> list[dict[str, str]] | None:
+        """The owner's stored answers: one for every question asked, and any the agent had settled itself."""
+
         path = self.store.artifact_path(self.run_id, ANSWERS_RECORD)
         if not path.exists():
             return None
         answers = json.loads(path.read_text(encoding="utf-8"))["answers"]
-        if sorted(str(item["question_id"]) for item in answers) != sorted(str(item["id"]) for item in asked):
+        stored = [str(item["question_id"]) for item in answers]
+        needed = {str(item["id"]) for item in asked}
+        if len(set(stored)) != len(stored) or not needed <= set(stored) <= needed | {str(item["id"]) for item in settled}:
             raise HarnessError(
-                "requirement_answers_invalid", "The stored answers do not cover exactly the owner questions.",
+                "requirement_answers_invalid", "The stored answers do not fit the questions of this run.",
                 run_id=self.run_id,
             )
         return answers

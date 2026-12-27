@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 
+from ...agents.requirement.run_setup import run_values
 from ...core.config import Settings
 from ...workers.phase import require_phase_worker_pin
 from ...core.errors import HarnessError
@@ -134,6 +135,7 @@ class HocDesignWorkflow(DesignWorkflowState):
                 raise HarnessError("requirement_input_missing", f"The approved requirement has no {key}.", run_id=run_id)
         require_phase_worker_pin(state.get("phase_worker_config"), run_id=run_id)
         now = utc_now_iso()
+        acceptance = run_values(state, self.settings)["acceptance_lane"]
         state.update(
             {
                 "updated_at": now,
@@ -150,7 +152,7 @@ class HocDesignWorkflow(DesignWorkflowState):
                 "summary_for_user": "Requirement đã duyệt; Design Markdown (H-OC) bắt đầu.",
             }
         )
-        if self.settings.acceptance_lane:
+        if acceptance:
             try:
                 base_sha = _dict_value(state.get("profile_snapshot")).get("base_sha")
                 state["acceptance_lane_config"] = pin_lane(self.settings, self.store, run_id, state["approved_artifacts"],
@@ -188,6 +190,7 @@ class HocDesignWorkflow(DesignWorkflowState):
                 component_roots={str(key): list(value) for key, value in roots.items()},
                 step_review=self.designer_step_review,
                 phase_worker_config=state.get("phase_worker_config"),
+                reviews=run_values(state, self.settings)["design_reviews"],
                 **({"acceptance_enabled": True} if state.get("acceptance_lane_config") else {}),
             )
         except HarnessError as exc:
@@ -227,6 +230,8 @@ class HocDesignWorkflow(DesignWorkflowState):
         latest = {**_dict_value(state.get("latest_artifacts")), **result.artifacts, "design_trace": self.store.relative(path)}
         unreviewed = result.unreviewed_revision
         summary = "Design (Markdown + trace + sơ đồ) đã sẵn sàng để anh xem; duyệt sẽ bắt đầu Plan H-OC (đồ thị task)."
+        if not run_values(state, self.settings)["design_reviews"]:
+            summary += " Theo cách chạy đã chọn, chưa có agent nào review bản này."
         if result.consolidation_skipped:
             summary += " Không reviewer nào báo blocking; đã bỏ qua lượt hợp nhất."
         if result.minor_findings:

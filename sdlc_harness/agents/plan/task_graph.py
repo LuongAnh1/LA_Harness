@@ -622,6 +622,9 @@ def build_plan_graph(
     test_task = {path: task_label(key) for key, item in attached.items() for path in item.get("tests") or []}
     new_task = {path: task_label(key) for key, item in attached.items() for path in item.get("new_tests") or []}
     mode_a_turns = turns(groups, graph.weight, turn_budget, cut)
+    mode_a_load = float(sum(task_weight(g) for g in groups) + c0 * len(mode_a_turns))
+    # T of mode B is base + slowest agent + integration; mode A does the same with all groups in one agent.
+    shared = option["T"] - max((float(agent["load"]) for agent in option["agents"]), default=0.0)
 
     def intent_task(item: Mapping[str, object]) -> str:
         path = str(item.get("path"))
@@ -714,8 +717,8 @@ def build_plan_graph(
                 "agent_id": "agent-1",
                 "groups": [group_ids[tuple(g)] for g in groups],
                 "turns": turn_ids(mode_a_turns),
-                "load": float(sum(task_weight(g) for g in groups) + c0 * len(mode_a_turns)),
-            }]},
+                "load": mode_a_load,
+            }], "T": round(shared + mode_a_load, 2)},
         },
         "reliance_candidates": list(facts.reliance_candidates),
     }
@@ -813,7 +816,8 @@ def plan_markdown(plan: Mapping[str, object], *, title: str = "Plan graph") -> s
     for agent in plan["schedule"]["mode_b"]["agents"]:
         lines.append(f"- {agent['agent_id']}: {turn_text(agent)} (load {agent['load']})")
     mode_a = plan["schedule"]["mode_a"]["agents"][0]
-    lines.append(f"\nMode A (k = 1, same base and groups): {turn_text(mode_a)} (load {mode_a['load']})")
+    lines.append(f"\nMode A (k = 1, T = {plan['schedule']['mode_a']['T']}, same base and groups): {turn_text(mode_a)} "
+                 f"(load {mode_a['load']})")
     http = [f"{e['from']}->{e['to']}" for e in plan["edges"] if e["type"] == "http"]
     callers = (plan.get("test_rules") or {}).get("ui_callers") or []
     lines += ["", "## Accepted risk: cut http edges (checked only by ui test intents in the integration task)", "",

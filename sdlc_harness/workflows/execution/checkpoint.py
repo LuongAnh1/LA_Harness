@@ -189,5 +189,7 @@ class _CheckpointStage:
                 suite = report["ux"]["acceptance_suite"]
                 lines += ["", f"SU acceptance suite passed {suite['checks']['passed']} checks at `{suite['head']}`."]
             lines += ["", "[SU UX evidence](ux_evidence_v1.html)"]
+        if self.ctx.document_note:
+            lines += ["", self.ctx.document_note]
         lines += ["", "[Base report](base_report_v1.json)", ""]
         self.execution_notes.write_text("\n".join(lines), encoding="utf-8")

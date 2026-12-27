@@ -1,5 +1,5 @@
 import { checkpoint, empty, fileLink, href, html, pretty, previewOf, sourceLabel, table, time } from "./format.js";
-import { commandLabel, phaseNames, statusLabel } from "./labels.js";
+import { commandLabel, phaseNames, routeLabel, settingLabel, settingValue, statusLabel } from "./labels.js";
 
 const mainTabs = { overview: "Tổng quan", actions: "Việc cần làm", requirement: "Yêu cầu", design: "Thiết kế", plan: "Kế hoạch",
   execution: "Thực thi", cost: "Chi phí" };
@@ -50,12 +50,14 @@ export function previewControl(run) {
 }
 
 export function header(ctx, run) {
-  const fields = [["Giai đoạn / bước", [run.current_phase, run.stage].filter(Boolean).join(" / ")],
+  const setup = run.run_setup?.values;
+  const fields = [["Cách chạy", setup ? html`<strong>${routeLabel(run.run_setup.route)}</strong>${Object.entries(setup).map(([name, value]) =>
+    html`<br>${settingLabel(name)}: ${settingValue(value)}`)}` : "—"], ["Giai đoạn / bước", [run.current_phase, run.stage].filter(Boolean).join(" / ")],
     ["Checkpoint đang chờ", checkpoint(run.pending_checkpoint)], ["Khóa run", run.run_locked ? "Harness đang giữ khóa" : "Đang rảnh"],
     ["Lỗi cuối", typeof run.last_error === "object" && run.last_error ? pretty(run.last_error) : run.last_error ?? "—"]];
   ctx.show("heading", html`<a href="#/runs" class="back">← Danh sách lần chạy</a>
     <div class="title-line"><h1>${run.use_case || "Run"}</h1><span class="chip">${statusLabel(run.status)}</span></div>
-    <p class="subtitle">Dự án ${run.dataset} · <span class="mono">${run.run_id}</span></p>${stopControls(run)}${previewControl(run)}${closeControl(run)}
+    <p class="subtitle">Dự án ${run.dataset} · ${run.route ? "Cách chạy: " + routeLabel(run.route) + " · " : ""}<span class="mono">${run.run_id}</span></p>${stopControls(run)}${previewControl(run)}${closeControl(run)}
     <details class="technical" data-keep="run-technical"><summary>Thông số kỹ thuật</summary>
       <dl class="facts">${fields.map(([k, v]) => html`<div><dt>${k}</dt><dd>${v}</dd></div>`)}</dl>
       <p class="actions"><strong>Lệnh được phép</strong> ${(run.allowed_next_actions || []).join(" · ") || "—"}</p></details>`);

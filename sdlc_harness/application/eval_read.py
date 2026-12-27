@@ -11,9 +11,15 @@ def _criterion(status, detail, value=None):
     return {"status": status, "value": value, "detail": detail}
 
 
+def _setup_values(state):
+    return (state.get("run_setup") or {}).get("values") or {}
+
+
 def _lane(state, manifests):
     if "acceptance_lane_config" in state or "acceptance_lane" in state:
         return bool(state.get("acceptance_lane_config") or state.get("acceptance_lane"))
+    if chosen := _setup_values(state):
+        return bool(chosen.get("acceptance_lane"))
     return any(str(m.get("config", {}).get("values", {}).get("SDLC_ACCEPTANCE_LANE")).lower() in ("1", "true")
                for m in manifests.values())
 
@@ -40,15 +46,15 @@ def _ac(run, lane):
         "checks_passed": sum(sum(results) for results in outcomes.values()), "checks_total": len(checks)})
 
 
-def _ambiguity(documents):
+def _ambiguity(documents, agent_answers=False):
     questions = documents["questions"]
     if questions is None:
         return _criterion("pending", "Chưa tới bước đặt câu hỏi.")
     ids = {q.get("id", q.get("question_id")) for q in questions}
     answers = {a["question_id"]: a.get("source") for a in documents["answers"] or [] if a["question_id"] in ids}
     # Only these reach the owner; the agent settles the others itself or leaves them to Design.
-    asked = {q.get("id", q.get("question_id")) for q in questions
-             if q.get("proposed_disposition") not in ("agent_default", "deferred_to_design")}
+    asked = {q.get("id", q.get("question_id")) for q in questions if not agent_answers
+             and q.get("proposed_disposition") not in ("agent_default", "deferred_to_design")}
     sources = Counter(answers.values())
     return _criterion("measured", "Đếm từ câu hỏi và câu trả lời ở giai đoạn làm rõ yêu cầu.", {
         "questions": len(questions), "blocking": sum(q.get("proposed_blocking") is True for q in questions),
@@ -132,7 +138,7 @@ def _diagnostics(run, requirement, execution):
     return result
 
 
-def _comparison(manifests, root):
+def _comparison(manifests, root, setups):
     ids = list(manifests)
     phases = [p for p in _PHASES if all(p in m for m in manifests.values())]
     factors, notes = {}, {}
@@ -140,6 +146,15 @@ def _comparison(manifests, root):
 
     def record(target, kind, name, phase, values):
         target.setdefault((kind, name), {})[phase] = dict(zip(ids, values))
+
+    routes = [setup.get("route") or "full" for setup in setups]  # every run before the choice existed was a full one
+    if len(set(routes)) > 1:
+        record(factors, "run_setup", "route", "requirement", routes)
+    elif all(setup.get("values") for setup in setups):
+        for name in setups[0]["values"]:
+            values = [setup["values"].get(name) for setup in setups]
+            if len(set(values)) > 1:
+                record(factors, "run_setup", name, "requirement", values)
 
     for phase in _PHASES:
         present = [phase in m for m in manifests.values()]
@@ -223,7 +238,7 @@ class EvalReadService:
         criteria = {
             "ac_pass": _ac(run, lane),
             "existing_tests_broken": _criterion("no_source", "Harness chưa có bước đo này."),
-            "ambiguity": _ambiguity(requirement["documents"]),
+            "ambiguity": _ambiguity(requirement["documents"], _setup_values(state).get("questions_by") == "agent"),
             "g15_blocked": _criterion("measured", "Lần chạy trước 17-12 không ghi lệnh bị chặn ở giai đoạn 1–3, nên chỉ đếm được ở giai đoạn Thực thi."
                                       if unmarked_turns else "Lệnh agent định chạy nhưng bị luật của Harness chặn.",
                                       {"count": blocked, "execution_only": unmarked_turns}),
@@ -233,6 +248,7 @@ class EvalReadService:
         }
         label = next(k for k, location in self.hoc.locations.items() if location == run.parent.parent)
         card = {"run_id": run.name, "root": label, **{k: state.get(k) for k in ("use_case", "status", "created_at")},
+                "route": (state.get("run_setup") or {}).get("route"),
                 "versioned": bool(manifests), "acceptance_lane": lane, "criteria": criteria}
         if diagnostics:
             card["diagnostics"] = _diagnostics(run, requirement["flow"], execution)
@@ -266,4 +282,4 @@ class EvalReadService:
         if not use_case or any(s.get("use_case") != use_case for s in states):
             raise HarnessError("eval_compare_invalid", "Các run phải cùng use case.")
         cards = [self._card(r, s, manifests[r.name]) for r, s in zip(runs, states)]
-        return self.hoc._public({"use_case": use_case, "runs": cards, **_comparison(manifests, self.hoc.root)}, preview=False)
+        return self.hoc._public({"use_case": use_case, "runs": cards, **_comparison(manifests, self.hoc.root, [s.get("run_setup") or {} for s in states])}, preview=False)

@@ -1,10 +1,12 @@
-"""Kiểm đề xuất cách chạy mà Refiner viết ngay sau bản nháp Requirement.
+"""Kiểm đề xuất cách chạy mà Refiner viết ngay sau bản nháp Requirement và giữ cấu hình owner chọn.
 
 Refiner nêu điều tìm thấy ở từng dấu hiệu, file dự kiến sửa, kiểu chạy và mục cấu hình muốn
 đổi. Owner chọn trước khi run đi tiếp.
 
-    cấu hình hiện tại → `presets` → `settings_table` (vào prompt)
+    cấu hình hiện tại → `default_setup` → `presets` → `settings_table` (vào prompt)
     file JSON của Refiner → `proposal_issues` → `resolve` → cấu hình của run
+    mục owner tự chỉnh → `owner_setup` → cấu hình của run
+    mọi phase đọc cấu hình đó qua `run_values`
 
 Máy kiểm hình dạng, file có thật, giới hạn giá trị và mức tối thiểu của "một lượt". Cân nhắc
 các dấu hiệu để chọn kiểu chạy là việc của agent."""
@@ -12,14 +14,19 @@ các dấu hiệu để chọn kiểu chạy là việc của agent."""
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 import json
 from pathlib import PurePosixPath
+
+from ...core.config import Settings
 
 ROUTES = ("one_turn", "final_review", "full")  # light to heavy
 SIGNS = ("change_scope", "database", "access", "existing_behavior", "concurrency", "open_questions")
 MAX_REVIEWS = 2
 # Provisional (owner 2026-12-27): above this many product files a change does not fit one agent turn.
 MAX_ONE_TURN_FILES = 5
+# Provisional (owner 2026-12-27): `auto` codes in parallel only when the plan's estimate drops by at least this share.
+AUTO_PARALLEL_GAIN = 0.25
 
 _REVIEWS = tuple(range(MAX_REVIEWS + 1))
 _SWITCH = (True, False)
@@ -34,9 +41,54 @@ _SETTINGS: dict[str, tuple[tuple[object, ...], str]] = {
     "execution": (("serial", "parallel", "auto"), "one coding agent, several, or decided from the plan"),
     "base_review": (_SWITCH, "independent review of the shared base code"),
     "qa": (_SWITCH, "browser and API checks of every scenario"),
-    "acceptance_lane": (_SWITCH, "acceptance tests written blind, in parallel with the design"),
-    "ux": (_SWITCH, "review of the finished user interface"),
+    "acceptance_lane": (_SWITCH, "acceptance tests written blind, in parallel with the design; they replace `qa`"),
+    "ux": (_SWITCH, "review of the finished user interface; only when several agents code"),
 }
+
+
+def default_setup(settings: Settings) -> dict[str, object]:
+    """The configuration a run follows when the owner changes nothing."""
+
+    parallel = settings.hoc_execution_mode == "b"
+    return {
+        "requirement_reviews": MAX_REVIEWS, "questions_by": "owner", "design_reviews": MAX_REVIEWS,
+        "stop_requirement": True, "stop_design": True, "stop_plan": True, "stop_base": settings.hoc_base_review_pause,
+        "execution": "parallel" if parallel else "serial", "base_review": True,
+        "qa": settings.hoc_qa_enabled, "acceptance_lane": settings.acceptance_lane,
+        # The acceptance lane brings the UX stage along unless the configuration says otherwise.
+        "ux": settings.hoc_ux_enabled or (settings.acceptance_lane and parallel and not settings.hoc_ux_enabled_explicit),
+    }
+
+
+def run_values(state: Mapping[str, object], settings: Settings) -> dict[str, object]:
+    """The configuration of this run: what the owner chose, or today's for a run that has no choice."""
+
+    chosen = (state.get("run_setup") or {}).get("values")
+    if chosen is None:
+        if "design_opencode_flow" in state or "acceptance_lane_config" in state:  # the lane was fixed when Design started
+            settings = replace(settings, acceptance_lane=bool(state.get("acceptance_lane_config")))
+        return default_setup(settings)
+    return {"acceptance_lane": False, "ux": False, **chosen}  # settings only the full route has
+
+
+def execution_mode(execution: object, schedule: Mapping[str, Mapping[str, object]]) -> str:
+    """Mode of the coding stage; `auto` compares the plan's two estimates, which count the same work."""
+
+    if execution == "auto":
+        return "b" if schedule["mode_b"]["T"] <= (1 - AUTO_PARALLEL_GAIN) * schedule["mode_a"]["T"] else "a"
+    return "b" if execution == "parallel" else "a"
+
+
+def document_note(values: Mapping[str, object]) -> str:
+    """What the task texts of the coding stage would otherwise get wrong: documents nobody checked are not approved."""
+
+    unread = [name for name, reviews, stop in (("requirements", "requirement_reviews", "stop_requirement"),
+                                               ("design", "design_reviews", "stop_design"))
+              if not values[reviews] and not values[stop]]
+    if not unread:
+        return ""
+    return (f"Note on this run: the {' and the '.join(unread)} did not go through a review or an approval of the owner. "
+            "They are still the contract of this task. Where the design contradicts the requirements, the requirements win.")
 
 
 def presets(default: Mapping[str, object]) -> dict[str, dict[str, object]]:
@@ -151,6 +203,26 @@ def _change_issues(changes: object, preset: Mapping[str, object] | None, route: 
         if not _text(item.get("why")):
             issues.append(f"changes: {name} needs a why.")
     return issues
+
+
+def setting_options() -> dict[str, list[object]]:
+    return {name: list(options) for name, (options, _) in _SETTINGS.items()}
+
+
+def owner_setup(route: str, written: Mapping[str, str], route_presets: Mapping[str, Mapping[str, object]]) -> dict[str, object]:
+    """The setup the owner wrote: the values of the route, except where `written` names another one as text."""
+
+    if route not in ROUTES:
+        raise ValueError(f"route must be one of {list(ROUTES)}.")
+    values = dict(route_presets[route])
+    for name, text in written.items():
+        if name not in values:
+            raise ValueError(f"{name} is not a setting of the route {route}.")
+        options = {str(option).lower(): option for option in _SETTINGS[name][0]}
+        if text not in options:
+            raise ValueError(f"{name} must be one of {', '.join(options)}.")
+        values[name] = options[text]
+    return {"route": route, "values": values}
 
 
 def resolve(proposal: Mapping[str, object], route_presets: Mapping[str, Mapping[str, object]]) -> dict[str, object]:

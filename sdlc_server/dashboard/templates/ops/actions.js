@@ -1,12 +1,12 @@
 import { empty, fileLink, href, html, number, panelBodies, panelTabs, pickPanel, previewOf, table, time } from "./format.js";
-import { budgetLabel, checkpointLabel, commandLabel, operationLabel, routeLabel, signLabel, statusLabel } from "./labels.js";
+import { budgetLabel, checkpointLabel, commandLabel, operationLabel, routeLabel, settingLabel, settingValue, signLabel, statusLabel } from "./labels.js";
 import { loadReview, reviewPanels, reviewStatList, reviewStats } from "./review.js";
 
 const afterApproval = {
   requirement_approval: "Harness chuyển sang giai đoạn 2, Thiết kế, và gọi agent ngay.",
   design_approval: "Harness chuyển sang giai đoạn 3, Lập kế hoạch, và gọi agent ngay.",
   implementation_plan_review: "Harness khóa bản yêu cầu, thiết kế, kế hoạch và cấu hình, rồi bắt đầu viết mã ngay.",
-  hoc_base_review: "Các agent bắt đầu viết mã song song trên phần nền này.",
+  hoc_base_review: "Agent bắt đầu viết mã trên phần nền này.",
   hoc_execution_review: "Lần chạy hoàn thành, không gọi thêm agent.",
 };
 const shortActions = {
@@ -19,7 +19,6 @@ const shortActions = {
   rerun_qa_review: "Chấm lại vòng kiểm thử cuối. Gọi agent thật.",
   adjust_budget: "Đặt giới hạn mới cho số lần sửa đã chọn.",
 };
-const setupNote = "Chạy theo mặc định: đầy đủ các bước, như cấu hình hiện tại. Gọi agent thật.";
 const budgets = ["hoc_qa_repairs", "hoc_integration_repairs", "hoc_ux_repairs"];
 const runStates = new Map();
 const active = op => ["queued", "running"].includes(op.operation_status);
@@ -49,6 +48,7 @@ function questionRow(q, draft, index) {
     value="${o.key}" ${selected === o.key ? "checked" : ""}><span>${o.answer}${o.key === q.recommended_option ? html` <em>đề xuất</em>` : ""}</span></label>`);
   return html`<fieldset class="question ${options.length ? "" : "question-open"}"><legend><span class="question-number">Câu ${index + 1}</span> ${q.question}</legend>
     ${q.context ? html`<p class="question-context">${q.context}</p>` : ""}${options}
+    ${q.proposed_disposition === "agent_default" && q.why_it_is_safe ? html`<p class="question-context">Vì sao agent tự chọn: ${q.why_it_is_safe}</p>` : ""}
     ${!q.recommended_option && q.suggested_answer ? html`<p class="question-hint">Gợi ý: ${q.suggested_answer} <em>Để trống thì dùng gợi ý này.</em></p>` : ""}
     <label class="option option-other"><input type="radio" name="${name}" id="other-${q.id}" value="" ${selected === "" ? "checked" : ""}><span>Câu trả lời khác</span></label>
     <textarea id="text-${q.id}" name="text-${q.id}" aria-label="Câu trả lời khác cho câu ${index + 1}" rows="2">${draft.get("text-" + q.id) ?? ""}</textarea>
@@ -79,17 +79,64 @@ function approvalForm(pending, draft, disabled, error, review) {
       <button type="submit" class="primary" ${disabled || !approvalMatches(value) ? "disabled" : ""}>Duyệt</button></form>` : ""}</section>`;
 }
 
-// The other routes cannot run yet, so the page shows the proposal and offers only the default.
-function setupForm(cp, disabled, error) {
-  const p = cp.proposal;
+// shortcut: a one-turn run cannot start until slice R3 of the run setup plan, so it is never offered.
+const runnable = setup => setup && setup.route !== "one_turn";
+const sameSetup = (a, b) => a.route === b.route && Object.keys(a.values).every(name => a.values[name] === b.values[name]);
+
+// What the owner may start from; the settings of the picked one can then be changed one by one.
+export function setupOffers(cp) {
+  const offers = [];
+  const add = (key, label, setup) => { if (runnable(setup) && !offers.some(o => sameSetup(o.setup, setup))) offers.push({ key, label, setup }); };
+  if (cp.proposal) add("proposal", "Đề xuất của agent: " + routeLabel(cp.proposal.route), cp.proposal.setup);
+  add("default", "Mặc định: " + routeLabel(cp.default.route), cp.default);
+  add("final_review", routeLabel("final_review"), { route: "final_review", values: cp.routes.final_review });
+  return offers;
+}
+
+export function chosenSetup(cp, draft) {
+  const offers = setupOffers(cp), offer = offers.find(o => o.key === draft.get("setup")) ?? offers[0];
+  const changed = Object.fromEntries(Object.entries(offer.setup.values).flatMap(([name, value]) => {
+    const text = draft.get(`setup-${offer.key}-${name}`);
+    return text === undefined || text === String(value) ? [] : [[name, text]];
+  }));
+  const values = Object.fromEntries(Object.entries({ ...offer.setup.values, ...changed }).map(([name, value]) => [name, String(value)]));
+  const args = !Object.keys(changed).length && offer.key !== "final_review" ? { choice: offer.key }
+    : { choice: "custom", route: offer.setup.route, values };
+  return { offer, values, args };
+}
+
+const approvalStops = { stop_requirement: "yêu cầu", stop_design: "thiết kế", stop_plan: "kế hoạch", stop_base: "phần nền" };
+export function setupSummary(cp, draft) {
+  const { offer, values } = chosenSetup(cp, draft);
+  const passed = Object.keys(approvalStops).filter(name => values[name] === "false").map(name => approvalStops[name]);
+  return `Chạy kiểu ${routeLabel(offer.setup.route)}. ` + (passed.length ? `Harness không dừng để duyệt ${passed.join(", ")}. ` : "") +
+    (values.questions_by === "agent" ? "Agent tự trả lời các câu hỏi. " : "") + "Chủ dự án vẫn duyệt kết quả cuối. Gọi agent thật.";
+}
+
+function setupSettings(cp, offer, picked, draft) {
+  const reasons = offer.key === "proposal" ? Object.fromEntries((cp.proposal.changes ?? []).map(c => [c.setting, c.why])) : {};
+  return html`<fieldset class="setup-settings" data-setup="${offer.key}" ${offer.key === picked.key ? "" : "hidden"}><legend>Cấu hình của lần chạy này</legend>
+    ${Object.entries(offer.setup.values).map(([name, value]) => {
+      const field = `setup-${offer.key}-${name}`, current = draft.get(field) ?? String(value);
+      return html`<label for="${field}"><span>${settingLabel(name)}${reasons[name] ? html`<small>Agent đổi: ${reasons[name]}</small>` : ""}</span>
+        <select id="${field}" name="${field}">${cp.options[name].map(o => html`<option value="${o}" ${String(o) === current ? "selected" : ""}>${settingValue(o)}</option>`)}</select></label>`;
+    })}</fieldset>`;
+}
+
+function setupForm(cp, draft, disabled, error) {
+  const p = cp.proposal, offers = setupOffers(cp), { offer: picked } = chosenSetup(cp, draft);
   return html`${hero("Cần quyết định", "Chọn cách chạy", p ? `Agent đề xuất: ${routeLabel(p.route)}. ${p.why}`
-    : "Agent không đưa ra được đề xuất hợp lệ, nên chỉ còn cách chạy mặc định.")}
+    : "Agent không đưa ra được đề xuất hợp lệ, nên chủ dự án chọn trong các cách có sẵn.")}
+    ${p && !runnable(p.setup) ? html`<p class="config-banner warn">Kiểu ${routeLabel(p.route)} chưa chạy được, nên phải chọn một cách khác ở dưới.</p>` : ""}
     <section class="sheet">${p?.why_not_lighter ? html`<p><strong>Vì sao không nhẹ hơn:</strong> ${p.why_not_lighter}</p>` : ""}
       ${p ? table("Điều agent tìm thấy", ["Dấu hiệu", "Tìm thấy", "File"],
       Object.entries(p.signs).map(([name, s]) => [signLabel(name), s.finding, s.files.join(", ") || "—"])) : ""}
       ${cp.questions.length ? html`<h3>Câu hỏi còn mở trong bản nháp</h3><ul>${cp.questions.map(q => html`<li>${q.question ?? q.title}</li>`)}</ul>` : ""}
-      <form class="submit-bar" data-action="choose_run_setup"><p>${setupNote}</p><output>${error}</output>
-      <button type="submit" class="primary" ${disabled ? "disabled" : ""}>Chạy theo mặc định</button></form></section>`;
+      <form data-action="choose_run_setup"><h3>Cách chạy</h3>${offers.map(o => html`<label class="option"><input type="radio" name="setup" value="${o.key}"
+        ${o.key === picked.key ? "checked" : ""}><span>${o.label}</span></label>`)}
+      ${offers.map(o => setupSettings(cp, o, picked, draft))}
+      <div class="submit-bar"><p role="status" id="setup-summary">${setupSummary(cp, draft)}</p><output>${error}</output>
+      <button type="submit" class="primary" ${disabled ? "disabled" : ""}>Bắt đầu chạy</button></div></form></section>`;
 }
 
 export function shortArguments(action, draft, reruns = {}) {
@@ -134,7 +181,7 @@ export function actionContent(pending, operations, draft, busy = "", notice = ""
   const cp = pending.pending_checkpoint;
   const approve = cp?.checkpoint_id && allowed.includes("approve_checkpoint");
   if (!pending.writable) return html`<section id="owner-actions">${approve ? approvalForm(pending, draft, true, "", review) : empty(elsewhere)}</section>`;
-  const questions = cp?.questions;
+  const questions = cp?.questions, settled = cp?.settled ?? [];
   const ask = pending.status === "waiting_requirement_clarification" && allowed.includes("answer_markdown_questions") && Array.isArray(questions);
   const missing = ask ? answerSummary(questions, draft).missing : [];
   const setup = pending.status === "waiting_run_setup" && allowed.includes("choose_run_setup");
@@ -149,9 +196,12 @@ export function actionContent(pending, operations, draft, busy = "", notice = ""
       html`<a class="button-link" href="${href(pending.run_id)}">Xem Tổng quan</a>`, busy ? "live" : "idle") : ""}
     ${ask ? html`${hero("Cần quyết định", `Trả lời ${questions.length} câu hỏi về yêu cầu`, "Agent hỏi những điểm use case chưa nói rõ. Harness chỉ hỏi một lượt, câu nào để nguyên thì lấy phương án đề xuất.")}
       <form class="sheet" data-action="answer_markdown_questions">
-      ${questions.map((q, i) => questionRow(q, draft, i))}<div class="submit-bar"><p role="status" id="missing-answers">${answerProgress(questions, draft)}</p>
+      ${questions.map((q, i) => questionRow(q, draft, i))}
+      ${settled.length ? html`<details data-keep="settled"><summary>Agent đã tự chọn (${settled.length})</summary>
+        <p class="muted">Agent không hỏi những điểm này vì chọn khác cũng không ai bị thiệt. Mở ra xem, thấy chưa đúng ý thì đổi ngay tại đây.</p>
+        ${settled.map((q, i) => questionRow(q, draft, questions.length + i))}</details>` : ""}<div class="submit-bar"><p role="status" id="missing-answers">${answerProgress(questions, draft)}</p>
       <output>${errorFor("answer_markdown_questions")}</output><button type="submit" class="primary" ${busy || missing.length ? "disabled" : ""}>Gửi câu trả lời</button></div></form>` : ""}
-    ${setup ? setupForm(cp, busy, errorFor("choose_run_setup")) : ""}
+    ${setup ? setupForm(cp, draft, busy, errorFor("choose_run_setup")) : ""}
     ${approve ? approvalForm(pending, draft, busy, errorFor("approve_checkpoint"), review) : ""}
     ${short.map(a => shortForm(a, draft, busy, errorFor(a), pending, reruns))}
     <details class="sheet" data-keep="operations"><summary>Thao tác gần đây</summary>${operations.length ? table("Thao tác gần đây",
@@ -268,9 +318,14 @@ export async function actionsTab(ctx, header, request, refresh) {
     if (action === "answer_markdown_questions") {
       const { answers, missing } = answerSummary(cp.questions, draft);
       root.querySelector("#missing-answers").textContent = answerProgress(cp.questions, draft);
-      return missing.length ? null : { answers };
+      return missing.length ? null : { answers: { ...answers, ...answerSummary(cp.settled ?? [], draft).answers } };
     }
-    if (action === "choose_run_setup") return { choice: "default" };
+    if (action === "choose_run_setup") {
+      const { offer, args } = chosenSetup(cp, draft);
+      root.querySelectorAll("[data-setup]").forEach(el => { el.hidden = el.dataset.setup !== offer.key; });
+      root.querySelector("#setup-summary").textContent = setupSummary(cp, draft);
+      return args;
+    }
     if (action === "approve_checkpoint") {
       return approvalMatches(draft.get("confirm-" + checkpoint) ?? "") ? { checkpoint_id: checkpoint } : null;
     }
@@ -294,9 +349,10 @@ export async function actionsTab(ctx, header, request, refresh) {
     const args = argsFor(action);
     if (!args) return;
     if (action === "answer_markdown_questions") {
-      const { written, recommended } = answerSummary(cp.questions, draft);
-      if (!window.confirm(`Gửi ${number(cp.questions.length)} câu: ${number(written)} chọn hoặc viết khác, ${number(recommended)} theo đề xuất. Sau khi gửi, agent cập nhật bản yêu cầu và không hỏi lại.`)) return;
-    } else if (action !== "approve_checkpoint" && !window.confirm(commandLabel(action) + "\n" + (action === "choose_run_setup" ? setupNote : shortActions[action]))) return;
+      const { written, recommended } = answerSummary(cp.questions, draft), changed = answerSummary(cp.settled ?? [], draft).written;
+      if (!window.confirm(`Gửi ${number(cp.questions.length)} câu: ${number(written)} chọn hoặc viết khác, ${number(recommended)} theo đề xuất.${
+        changed ? ` Đổi ${number(changed)} điểm agent đã tự chọn.` : ""} Sau khi gửi, agent cập nhật bản yêu cầu và không hỏi lại.`)) return;
+    } else if (action !== "approve_checkpoint" && !window.confirm(commandLabel(action) + "\n" + (action === "choose_run_setup" ? setupSummary(cp, draft) : shortActions[action]))) return;
 
     const body = { action, requested_by: "owner", sync_mode: "mock", arguments: args };
     const signature = JSON.stringify(body);

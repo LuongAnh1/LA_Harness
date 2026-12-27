@@ -1,6 +1,6 @@
 import pytest
 
-from sdlc_harness.application.eval_read import EvalReadService
+from sdlc_harness.application.eval_read import EvalReadService, _ambiguity
 from sdlc_harness.application.hoc_read import HocReadService
 from sdlc_harness.core.errors import HarnessError
 from tests.application.test_hoc_read import write
@@ -123,6 +123,34 @@ def test_phase_diagnostics_and_both_g15_sources(service, tmp_path):
                       "findings": {"final_review": 2, "ux_review": 1},
                       "gate_failures": {"turn": 1, "merge": 1, "pipeline": 1}, "flaky_reruns": 2,
                       "long_turns": 1, "stops": 1, "memory_wait_seconds": 3.5, "browser_wait_seconds": 7}}
+
+
+def test_the_chosen_run_setup_decides_the_lane_and_is_a_factor(service, tmp_path):
+    def chosen(route, **values):
+        return {"run_setup": {"route": route, "values": values}}
+
+    def factors():
+        return [(f["kind"], f["name"], f["values"]) for f in service.compare(["a", "b"])["factors"]]
+
+    config = {"values": {"SDLC_ACCEPTANCE_LANE": "1"}}
+    a = make_run(tmp_path, "a", **chosen("full", design_reviews=2, acceptance_lane=False, questions_by="agent"))
+    b = make_run(tmp_path, "b", **chosen("full", design_reviews=1, acceptance_lane=False, questions_by="agent"))
+    manifest(a, config=config)
+    manifest(b, config=config)
+    card = service.scorecard("a")
+    assert (card["route"], card["acceptance_lane"]) == ("full", False)
+    assert factors() == [("run_setup", "design_reviews", {"a": 2, "b": 1})]
+    make_run(tmp_path, "b", **chosen("final_review", design_reviews=0))
+    assert factors() == [("run_setup", "route", {"a": "full", "b": "final_review"})]
+    make_run(tmp_path, "b")  # created before the choice existed: a full run
+    assert factors() == []
+
+
+def test_questions_the_agent_answers_itself_are_not_open():
+    documents = {"questions": [{"id": "Q-1", "proposed_disposition": "human_required"}], "answers": None}
+    assert _ambiguity(documents)["value"]["unanswered"] == 1
+    value = _ambiguity(documents, agent_answers=True)["value"]
+    assert (value["unanswered"], value["not_asked"]) == (0, 1)
 
 
 def test_compare_manifests_and_filter_roots(service, tmp_path):

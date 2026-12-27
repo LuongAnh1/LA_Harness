@@ -89,12 +89,15 @@ def run_markdown_design(
     step_review: dict[str, object],
     acceptance_enabled: bool = False,
     phase_worker_config: dict[str, str] | None = None,
+    reviews: int = REVISION_LIMIT,
 ) -> DesignMarkdownResult:
+    """`reviews` is the most review-and-revise rounds; the last revision is only checked mechanically."""
+
     flow = _DesignFlow(
         settings=settings, store=store, run_id=run_id,
         requirement_markdown=requirement_markdown, requirement_trace=requirement_trace,
         component_roots=component_roots, step_review=step_review, acceptance_enabled=acceptance_enabled,
-        phase_worker_config=phase_worker_config,
+        phase_worker_config=phase_worker_config, reviews=reviews,
     )
     write_phase_manifest(store, settings, run_id, "design", models=phase_worker_config or {},
                          started_mid_phase=store.artifact_path(run_id, FLOW_RECORD).exists())
@@ -114,8 +117,9 @@ class _DesignFlow:
         step_review: dict[str, object],
         acceptance_enabled: bool,
         phase_worker_config: dict[str, str] | None = None,
+        reviews: int = REVISION_LIMIT,
     ):
-        self.store, self.run_id = store, run_id
+        self.store, self.run_id, self.reviews = store, run_id, reviews
         self.designer = phase_worker(settings, run_id=run_id, pin=phase_worker_config)
         # Reviewers judge the Designer's work, so they run on the stronger evaluation model.
         self.reviewer = phase_worker(settings, run_id=run_id, pin=phase_worker_config, reviewer=True)
@@ -145,23 +149,25 @@ class _DesignFlow:
         if not drafts:
             self._draft(req_ref, design_ref)
         self._frame_loop(drafts, design_ref, "design-markdown", "design_markdown")
-        round_one = self._review_round(req_ref, design_ref)
+        round_one = self._review_round(req_ref, design_ref) if self.reviews else {"final": {"findings": []}}
         final = round_one["final"]
         findings = list(final.get("blocking", final["findings"]))
         self.record.setdefault("revisions", [])
         unreviewed: dict[str, object] | None = None
         open_findings: list[str] = []
         if findings:
-            first = self._revision(1, findings, str(final.get("assignment_ref", final["ref"])), design_ref)
-            round_two = self._rereview(design_ref, round_one, first)
-            remaining = round_two["remaining"]
-            if remaining:
-                second = self._revision(2, remaining, str(round_two["final"].get("assignment_ref", round_two["final"]["ref"])), design_ref)
+            last = self._revision(1, findings, str(final.get("assignment_ref", final["ref"])), design_ref)
+            if self.reviews > 1:
+                round_two = self._rereview(design_ref, round_one, last)
+                findings, last = round_two["remaining"], None
+                if findings:
+                    last = self._revision(2, findings, str(round_two["final"].get("assignment_ref", round_two["final"]["ref"])), design_ref)
+            if last:
                 unreviewed = {
-                    "revision": 2, "findings": remaining, "diff_artifact": second["diff_artifact"],
-                    "response_artifact": second["response_artifact"], "reviewed": False,
+                    "revision": last["revision"], "findings": findings, "diff_artifact": last["diff_artifact"],
+                    "response_artifact": last["response_artifact"], "reviewed": False,
                 }
-                open_findings = remaining
+                open_findings = findings
         final_artifact = self._current_design()
         final_text = self._artifact_text(final_artifact)
         trace = self._convert(design_ref, final_text)
@@ -256,14 +262,14 @@ class _DesignFlow:
 
         revisions: list[dict[str, object]] = self.record["revisions"]
         if len(revisions) < number:
-            if number > REVISION_LIMIT:
+            if number > self.reviews:
                 raise HarnessError("design_revision_limit", "The design reached its revision limit.", run_id=self.run_id)
             revisions.append({"revision": number, "findings": findings, "before_artifact": self._current_design(), "attempts": []})
             self._write_record()
         revision = revisions[number - 1]
         attempts: list[dict[str, object]] = revision["attempts"]
         if not attempts:
-            final = "" if number < REVISION_LIMIT else (
+            final = "" if number < self.reviews else (
                 " This is the last revision; it is not reviewed again, so change only what the findings need."
             )
             prompt = (

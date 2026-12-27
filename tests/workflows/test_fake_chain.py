@@ -14,6 +14,7 @@ import subprocess
 import pytest
 
 from sdlc_harness.application.commands import ApplicationCommand
+from sdlc_harness.application.hoc_read import HocReadService
 from sdlc_harness.application.service import ApplicationService
 from sdlc_harness.core.errors import HarnessError
 from sdlc_harness.workflows.design import flow as design_flow
@@ -22,6 +23,7 @@ from sdlc_harness.workflows.execution import workflow as hoc_execution, flow as 
 from sdlc_harness.workflows.plan import flow as plan_flow
 from sdlc_harness.workflows.requirement import workflow as hoc_requirement
 from sdlc_harness.workflows.design.flow import DesignMarkdownResult
+from sdlc_harness.workflows.design.workflow import HocDesignWorkflow
 from sdlc_harness.workflows.plan.flow import PlanGraphResult
 from sdlc_harness.workflows.requirement.flow import (
     ANSWERS_RECORD, MarkdownQuestionsPending, MarkdownRequirementResult, RunSetupPending,
@@ -126,7 +128,10 @@ def _plan_turn(*, store, run_id, design_trace, requirement_trace, k, **kwargs):
     return PlanGraphResult(plan, refs)
 
 
-def test_public_hoc_fake_chain(tmp_path, monkeypatch):
+@pytest.fixture
+def chain(tmp_path, monkeypatch):
+    """A run that a local target and fake agents take up to the choice of how to run."""
+
     _guard_tools(monkeypatch)
     root = tmp_path / "harness"
     fixture = REPO_ROOT / "fixtures/etour/UC1.txt"
@@ -196,11 +201,20 @@ def test_public_hoc_fake_chain(tmp_path, monkeypatch):
     response = execute("start-or-get-run", dataset="eTour", use_case="UC1", requested_by="owner")
     run_id = response["run_id"]
     offer = checkpoint(response, "waiting_run_setup", "run_setup", progressing=("requirement_drafting",))
+    return SimpleNamespace(execute=execute, checkpoint=checkpoint, offer=offer, worker=worker, pipeline=pipeline,
+                           root=root, run_dir=root / "runtime/runs" / run_id)
+
+
+def test_public_hoc_fake_chain(chain):
+    execute, checkpoint, offer, worker, pipeline = chain.execute, chain.checkpoint, chain.offer, chain.worker, chain.pipeline
     for name, args, code in [
         ("continue-run", {}, "run_not_continuable"), ("approve-checkpoint", {}, "checkpoint_not_current"),
         ("answer-markdown-questions", {"answers": {}, "answered_by": "owner"}, "requirement_clarification_not_ready"),
         ("choose-run-setup", {"choice": "proposal", "chosen_by": "owner"}, "run_setup_not_supported"),
         ("choose-run-setup", {"choice": "other", "chosen_by": "owner"}, "run_setup_choice_invalid"),
+        ("choose-run-setup", {"choice": "default", "route": "full", "chosen_by": "owner"}, "run_setup_choice_invalid"),
+        ("choose-run-setup", {"choice": "custom", "chosen_by": "owner"}, "run_setup_choice_invalid"),
+        ("choose-run-setup", {"choice": "custom", "route": "one_turn", "chosen_by": "owner"}, "run_setup_not_supported"),
     ]:
         with pytest.raises(HarnessError) as refused:
             execute(name, **args)
@@ -229,9 +243,11 @@ def test_public_hoc_fake_chain(tmp_path, monkeypatch):
         role for role, _, _ in worker.calls
     }
 
-    run_dir = root / "runtime/runs" / run_id
+    run_dir = chain.run_dir
     state = json.loads((run_dir / "state.json").read_bytes())
     setup = state["run_setup"]
+    assert "skipped_approvals" not in setup
+    assert not any(row.get("by_setup") for row in _story(chain))
     assert {**offer["default"], "choice": "default", "chosen_by": "owner"}.items() <= setup.items()
     assert setup["values"]["execution"] == "serial" and setup["values"]["qa"] is False  # what this run was started with
     for phase, count in (("requirement", 9), ("design", 3), ("plan", 1), ("execution", 0)):
@@ -241,3 +257,47 @@ def test_public_hoc_fake_chain(tmp_path, monkeypatch):
         assert manifest["prompts_in_code"] is (phase == "execution")
         config = state["hoc_execution"]["config"] if phase == "execution" else state["phase_worker_config"]
         assert manifest["models"] == {k: config[k] for k in ("model", "effort", "reviewer_model", "reviewer_effort")}
+
+
+def _story(chain):
+    return HocReadService(chain.root, [chain.root / "runtime"]).progress(chain.run_dir.name)["story"]
+
+
+def test_a_final_review_run_waits_for_the_owner_only_at_the_questions_and_the_result(chain):
+    response = chain.execute("choose-run-setup", choice="custom", route="final_review", values={"qa": "false"}, chosen_by="owner")
+    chain.checkpoint(response, "waiting_requirement_clarification", "requirement_markdown_questions",
+                     progressing=("requirement_drafting",))
+    response = chain.execute("answer-markdown-questions", answers={"Q-1": "updated", "Q-2": ""}, answered_by="owner")
+    pending = chain.checkpoint(response, "waiting_hoc_execution_review", "hoc_execution_review",
+                               progressing=("design_investigating", "implementation_planning", "hoc_executing"))
+    roles = [role for role, _, _ in chain.worker.calls]
+    assert "reviewer-base" not in roles and {"base", "agent-1", "integration", "reviewer-final"} <= set(roles)
+    assert all(task.startswith("Note on this run: the requirements and the design did not") for _, task, _ in chain.worker.calls)
+
+    state = json.loads((chain.run_dir / "state.json").read_bytes())
+    kinds = ["requirement_approval", "design_approval", "implementation_plan_review"]
+    assert [row["type"] for row in state["run_setup"]["skipped_approvals"]] == kinds
+    assert state["run_setup"]["values"]["qa"] is False and state["hoc_execution"]["config"]["base_review"] is False
+    story = _story(chain)
+    passed = [row["checkpoint_type"] for row in story if row["type"] == "checkpoint_approved" and row.get("by_setup")]
+    assert passed == kinds
+    # The owner's own steps are still told as such.
+    assert not any(row.get("by_setup") for row in story if row.get("checkpoint_type") not in kinds)
+
+    response = chain.execute("approve-checkpoint", checkpoint_id=pending["checkpoint_id"])
+    assert response["status"] == "hoc_execution_approved"
+
+
+def test_an_approval_that_fails_to_pass_is_left_to_the_owner(chain, monkeypatch):
+    def refuse(self, **kwargs):
+        raise HarnessError("artifact_missing", "The document is gone.")
+
+    response = chain.execute("choose-run-setup", choice="custom", route="final_review", values={}, chosen_by="owner")
+    chain.checkpoint(response, "waiting_requirement_clarification", "requirement_markdown_questions",
+                     progressing=("requirement_drafting",))
+    monkeypatch.setattr(HocDesignWorkflow, "approve_checkpoint", refuse)
+    with pytest.raises(HarnessError, match="gone"):
+        chain.execute("answer-markdown-questions", answers={"Q-1": "updated", "Q-2": ""}, answered_by="owner")
+    state = json.loads((chain.run_dir / "state.json").read_bytes())
+    assert state["pending_checkpoint"]["type"] == "requirement_approval"
+    assert state["run_setup"]["skipped_approvals"] == []

@@ -7,7 +7,7 @@ look up what you still need. Do not edit the document.
 ## The three routes
 
 - `one_turn`: one agent settles the open questions itself, writes the code and tests, and records its decisions. No
-  design and no plan. The machine gates and one independent final review still run.
+  design and no plan. The machine gates and one independent final review still run; there are no scenario checks.
 - `final_review`: requirements, design and plan are written, then one agent codes at a time. The reviews in between
   are off; the final review and the scenario checks still run.
 - `full`: every step is reviewed, the owner approves each step, and several agents may code in parallel.

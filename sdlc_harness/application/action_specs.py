@@ -23,7 +23,8 @@ ACTION_SPECS: dict[str, dict[str, Any]] = {
     "choose_run_setup": {
         "command": "choose-run-setup",
         "required": {"choice"},
-        "optional": set(),
+        "string_maps": {"values"},
+        "optional": {"route", "values"},
         "actor_argument": "chosen_by",
         "confirmation": "standard",
     },

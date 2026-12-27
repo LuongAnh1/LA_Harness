@@ -119,6 +119,15 @@ class ApplicationCommandTests(unittest.TestCase):
                     command_from_args(args)
                 self.assertEqual(error.exception.error_code, "requirement_answers_invalid")
 
+    def test_cli_reads_a_custom_run_setup(self) -> None:
+        argv = ["choose-run-setup", "--run-id", "run_1", "--chosen-by", "owner", "--choice", "custom", "--route", "final_review"]
+        command = command_from_args(build_parser().parse_args([*argv, "--set", "design_reviews=1", "--set", "qa=false"]))
+        self.assertEqual(command.arguments, {"run_id": "run_1", "choice": "custom", "route": "final_review", "chosen_by": "owner",
+                                             "values": {"design_reviews": "1", "qa": "false"}})
+        with self.assertRaises(HarnessError) as error:
+            command_from_args(build_parser().parse_args([*argv, "--set", "qa"]))
+        self.assertEqual(error.exception.error_code, "run_setup_choice_invalid")
+
 
 class ApplicationServiceTests(unittest.TestCase):
     def setUp(self) -> None:

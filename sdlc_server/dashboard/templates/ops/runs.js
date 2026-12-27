@@ -1,5 +1,5 @@
 import { watch } from "./actions.js";
-import { checkpointLabel, phaseNames, stageLabel, statusLabel } from "./labels.js";
+import { checkpointLabel, phaseNames, routeLabel, stageLabel, statusLabel } from "./labels.js";
 import { nowCard, phaseGoals, stopped } from "./overview.js";
 import { active, empty, href, html, metered, number, shortage, sourceLabel, table, time } from "./format.js";
 
@@ -120,14 +120,14 @@ export async function runs(ctx, request, refresh) {
   bindCreate(request, refresh);
   const body = rows.map(r => [
     html`<a class="mono" href="${href(r.run_id)}">${r.run_id}</a><small>${r.root}</small>`,
-    html`<strong>${r.use_case}</strong><small>${r.dataset}</small>`,
+    html`<strong>${r.use_case}</strong><small>${r.dataset}</small>`, r.route ? routeLabel(r.route) : "—",
     html`<span class="chip">${statusLabel(r.status)}</span>`,
     html`${phaseName(r.current_phase)}<small>${r.stage ? stageLabel(r.stage) : ""}</small>`, time(r.updated_at),
     metered(r, "minutes"), html`${metered(r, "total_tokens")}<small class="warn">${shortage(r)}</small>`,
     number(r.owner_interventions), r.acceptance_enabled ? "Bật" : "Tắt", sourceLabel(r.prompt_source),
   ]);
   ctx.show("content", html`<section class="sheet"><h2>Danh sách <span class="count">${rows.length}</span></h2>${rows.length
-    ? table("Danh sách run", ["Lần chạy", "Use case", "Trạng thái", "Giai đoạn", "Cập nhật",
+    ? table("Danh sách run", ["Lần chạy", "Use case", "Cách chạy", "Trạng thái", "Giai đoạn", "Cập nhật",
       "Phút agent", "Token", "Can thiệp", "Nghiệm thu", "Prompt"], body)
     : empty("Chưa có lần chạy nào.")}</section>`);
   return { hoc_call_active: Boolean(creation.operation || creation.sending || rows.some(active)) };

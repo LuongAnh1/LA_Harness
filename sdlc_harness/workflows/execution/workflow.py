@@ -23,6 +23,7 @@ from pathlib import Path
 from shutil import copy2
 from uuid import uuid4
 
+from ...agents.requirement.run_setup import document_note, execution_mode, run_values
 from ...core.config import Settings
 from ...core.errors import HarnessError
 from ...workers.codex import CodexWorker
@@ -77,18 +78,20 @@ class HocExecutionWorkflow:
     def approve_plan_checkpoint(self, *, run_id: str, checkpoint_id: str | None = None) -> dict[str, object]:
         state = self.store.read_state(run_id)
         checkpoint = self._checkpoint(state, _PLAN_STATUS, "implementation_plan_review", checkpoint_id)
+        values = run_values(state, self.settings)
+        plan = json.loads(self._artifact(run_id, checkpoint.get("artifact_path")).read_text(encoding="utf-8"))
         config = {
             "worker": self.settings.hoc_worker,
             "model": self.settings.hoc_codex_model,
             "effort": self.settings.hoc_codex_effort,
             "reviewer_model": self.settings.hoc_codex_reviewer_model,
             "reviewer_effort": self.settings.hoc_codex_reviewer_effort,
-            "mode": self.settings.hoc_execution_mode,
-            "pause_after_base": self.settings.hoc_base_review_pause,
-            "qa_enabled": self.settings.hoc_qa_enabled,
-            "ux_enabled": self.settings.hoc_ux_enabled or (
-                _uses_sa(state) and self.settings.hoc_execution_mode == "b" and not self.settings.hoc_ux_enabled_explicit
-            ),
+            "execution": values["execution"],
+            "mode": execution_mode(values["execution"], plan["schedule"]),
+            "pause_after_base": values["stop_base"],
+            "base_review": values["base_review"],
+            "qa_enabled": values["qa"],
+            "ux_enabled": values["ux"],
             "test_first": self.settings.hoc_test_first,
             "qa_parallel": self.settings.hoc_qa_parallel,
             "turn_timeout": self.settings.hoc_turn_timeout,
@@ -99,7 +102,7 @@ class HocExecutionWorkflow:
         }
         if config["worker"] == "opencode":
             raise HarnessError("hoc_worker_unavailable", "The H-OC execution worker opencode is unavailable.", run_id=run_id)
-        if config["worker"] != "codex" or config["mode"] not in {"a", "b"}:
+        if config["worker"] != "codex" or self.settings.hoc_execution_mode not in {"a", "b"}:
             raise HarnessError("hoc_execution_config_invalid", "Invalid H-OC worker or execution mode.", run_id=run_id)
         worktrees = AgentWorktrees(self.settings, run_id=run_id)
         with worktrees.manager.hoc_execution_lock(run_id), worktrees.manager.locked_workspace(run_id) as record:
@@ -750,6 +753,7 @@ class HocExecutionWorkflow:
             e2e_session=partial(integration_e2e_session, store=self.store, run_id=run_id, verification_policy=policy),
             seed_test_session=seed_session, selected_test_runner=partial(run_selected_tests, seed_session=seed_session),
             pause_after_base=config["pause_after_base"] and not execution["base_approved"],
+            base_review=config.get("base_review", True), document_note=document_note(run_values(state, self.settings)),
             approval_commit=baseline, new_design_files=design_files - tracked,
             plan_report=data["plan_graph_report"], integration_facts=_integration_facts(policy.stage_ids, plan),
             qa_enabled=config.get("qa_enabled", False) or execution.get("qa_rerun", False),

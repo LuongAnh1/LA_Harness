@@ -139,10 +139,11 @@ python -m sdlc_harness.cli <action> --run-id $R --runtime-root "$SDLC_RUNTIME_RO
   bỏ các khóa `SDLC_PHASE1_OPENCODE_*` (thừa, được bỏ qua), rồi `python -m sdlc_harness.cli start-or-get-run --dataset
   conduit --use-case <UC> --requested-by owner --sync-mode mock --runtime-root <root>`. Kiểm cổng Postgres theo run với
   `netsh interface ipv4 show excludedportrange protocol=tcp`.
-- Owner action H-OC: `choose-run-setup --choice proposal|default --chosen-by owner` (sau bản nháp Requirement; hiện chỉ
-  chạy được kiểu đầy đủ), `answer-markdown-questions --answered-by owner --answer Q-n=...` (câu bỏ trống lấy phương án đề
-  xuất), `approve-checkpoint --checkpoint-id` (chỉ khi owner nói "duyệt"), `continue-run`, `rerun-qa [--from-commit]`,
-  `rerun-qa-review`, `rerun-ux [--from-commit]`, `resume-execution`, `adjust-budget --budget-id
+- Owner action H-OC: `choose-run-setup --choice proposal|default|custom --chosen-by owner` (sau bản nháp Requirement;
+  `custom` kèm `--route full|final_review` và `--set <mục>=<giá trị>` cho từng mục khác với kiểu đó; kiểu `one_turn` chưa
+  chạy được), `answer-markdown-questions --answered-by owner --answer Q-n=...` (câu bỏ trống lấy phương án đề xuất; trả
+  lời được cả câu agent đã tự chọn), `approve-checkpoint --checkpoint-id` (chỉ khi owner nói "duyệt"), `continue-run`,
+  `rerun-qa [--from-commit]`, `rerun-qa-review`, `rerun-ux [--from-commit]`, `resume-execution`, `adjust-budget --budget-id
   hoc_qa_repairs|hoc_integration_repairs|hoc_ux_repairs --limit N`, `restart-execution`, `restart-plan`,
   `acceptance-lane --resume|--restart-step N|--restart-baseline --reason ...`. Mỗi action ghi vào `state.recoveries`.
 - Mỗi `continue-run` chạy một công đoạn; dừng vì lỗi thì `resume-execution` (đọc cả lần dừng chỉ có trong sổ) rồi
