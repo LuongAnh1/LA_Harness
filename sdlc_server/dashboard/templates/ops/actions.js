@@ -91,7 +91,7 @@ export function shortArguments(action, draft, reruns = {}) {
   if (action !== "adjust_budget") return { reason };
   const budget_id = draft.get("budget_id") ?? budgets[0];
   const raw = (draft.get("limit") ?? "").trim(), limit = Number(raw);
-  return raw && Number.isSafeInteger(limit) && limit >= 0 && budgets.includes(budget_id) ? { reason, budget_id, limit } : null;
+  return raw && Number.isSafeInteger(limit) && limit >= 0 && budgets.includes(budget_id) ? { reason, budget_id, limit: String(limit) } : null;
 }
 
 function shortForm(action, draft, disabled, error, pending, reruns) {

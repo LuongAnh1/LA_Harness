@@ -501,6 +501,8 @@ test("shows only permitted short actions and requires a reason and an integer re
   draft.set("budget_id", "hoc_ux_repairs");
   assert.doesNotMatch(render(), /disabled>Đổi giới hạn sửa/);
   assert.match(render(), /value="hoc_ux_repairs" selected/);
+  // The API takes every action argument as text; a number was refused with 400.
+  assert.deepEqual(shortArguments("adjust_budget", draft), { reason: "thêm lượt", budget_id: "hoc_ux_repairs", limit: "0" });
   const busy = String(actionContent(pending, [{ command: "restart-plan", operation_status: "running", error_code: "<mã>" }],
     draft, "restart-plan"));
   assert.match(busy, /Đang chạy: Lập lại kế hoạch/);
