@@ -301,6 +301,7 @@ class CodexWorker:
         touched: dict[str, None] = {}
         commands_path = answer.with_name(answer.name.replace("_answer.txt", "_commands.jsonl"))
         mcp_path = answer.with_name(answer.name.replace("_answer.txt", "_mcp.jsonl"))
+        errors_path = answer.with_name(answer.name.replace("_answer.txt", "_errors.jsonl"))
         ux_role = session_name in {"codex_ux_session_v1.json", "codex_reviewer_ux_session_v1.json"}
         private = self.store.run_dir(self.run_id) / "acceptance"
         forbidden_paths = []
@@ -357,8 +358,16 @@ class CodexWorker:
                     save(identity, previous)
                 thread = identity
             elif kind in {"turn.failed", "error"}:
-                failed = kind
+                with errors_path.open("a", encoding="utf-8") as handle:
+                    handle.write(json.dumps(event, ensure_ascii=False) + "\n")
+                cause = event.get("error")
+                detail = event.get("message") or (cause.get("message") if isinstance(cause, dict) else cause)
+                if not (failed or "").startswith("turn.failed"):
+                    failed = f"{kind}: {str(detail)[:300]}" if detail else kind
             elif kind == "turn.completed":
+                # Codex also reports an error it recovers from, and then completes the turn.
+                if failed and failed.startswith("error"):
+                    failed = None
                 if thread is None or cumulative is not None:
                     raise self._error("Unexpected Codex completion event.")
                 cumulative = self._usage(event.get("usage"), previous=previous)

@@ -365,7 +365,10 @@ def test_thread_saved_before_timeout_kills_only_that_process(worker, monkeypatch
     ([started(), completed()], "  \n", 0, "answer is empty"),
     ([started(), completed()], "DONE", 17, "exit 17"),
     ([started(), {"type": "turn.failed"}], "DONE", 0, "turn.failed"),
-    ([started(), {"type": "error"}, completed()], "DONE", 0, "error"),
+    ([started(), {"type": "error", "message": "stream lost"}], "DONE", 0, "error: stream lost"),
+    ([started(), {"type": "turn.failed", "error": {"message": "limit"}}, completed()], "DONE", 0, "turn.failed: limit"),
+    ([started(), {"type": "turn.failed"}, {"type": "error"}, completed()], "DONE", 0, "turn.failed"),
+    ([started(), completed(), {"type": "error"}], "DONE", 0, "error"),
     ([started()], "DONE", 0, "completed turn"),
 ])
 def test_transport_failures_preserve_the_reported_thread(worker, monkeypatch, events, answer, code, message):
@@ -377,6 +380,15 @@ def test_transport_failures_preserve_the_reported_thread(worker, monkeypatch, ev
     assert session(transport)["thread_id"] == THREAD
     if events[-1]["type"] == "turn.completed":
         assert session(transport)["cumulative_usage"] == events[-1]["usage"]
+
+
+def test_an_error_before_the_turn_completes_is_recorded_and_does_not_discard_the_turn(worker, monkeypatch):
+    transport, root = worker
+    notice = {"type": "error", "message": "Reconnecting... 1/5"}
+    fake_turn(monkeypatch, [started(), notice, completed()], answer="DONE")
+    assert transport.turn(role="agent-1", root=root, task="", timeout=10).completion.content == "DONE"
+    (errors,) = transport.store.artifact_path(RUN, "example").parent.glob("*_errors.jsonl")
+    assert [json.loads(line) for line in errors.read_text(encoding="utf-8").splitlines()] == [notice]
 
 
 def test_touched_paths_are_audited_but_system_temp_is_exempt(worker, monkeypatch, tmp_path):
