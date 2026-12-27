@@ -1,4 +1,4 @@
-import { checkpoint, empty, fileLink, href, html, pretty, sourceLabel, table, time } from "./format.js";
+import { checkpoint, empty, fileLink, href, html, pretty, previewOf, sourceLabel, table, time } from "./format.js";
 import { commandLabel, phaseNames, statusLabel } from "./labels.js";
 
 const mainTabs = { overview: "Tổng quan", actions: "Việc cần làm", requirement: "Yêu cầu", design: "Thiết kế", plan: "Kế hoạch",
@@ -14,6 +14,7 @@ export function stopMessage(mode, pid) {
 }
 
 export function stopControls(run) {
+  if (previewOf(run)) return "";
   const process = run.active_process, request = run.stop_request;
   return html`${process ? html`<p class="muted">Đang chạy “${commandLabel(process.command)}” từ ${clock(process.started_at)} (tiến trình ${process.pid}) · ${fileLink(run.run_id, process.log, "Xem log")}</p>` : ""}
     ${request ? html`<p role="status">Đã yêu cầu dừng lúc ${clock(request.requested_at)}: ${request.reason}. Run dừng khi lượt Codex đang chạy xong.</p>` : ""}
@@ -27,13 +28,34 @@ export function closeControl(run) {
     html`<button data-close-run="cancel_run">Đóng lần chạy</button>`;
 }
 
+const previewSteps = { starting: "Đang chuẩn bị", install: "Đang cài thư viện, lần đầu có thể mất vài phút",
+  database: "Đang dựng database riêng và nạp dữ liệu mẫu", build: "Đang build web và bật API", ready: "Web đang chạy",
+  stopping: "Đang tắt web và xóa database thử" };
+
+export function previewControl(run) {
+  const live = previewOf(run), failed = run.preview?.step === "failed" ? run.preview : null;
+  if (live) {
+    const stopping = live.step === "stopping" || run.stop_request;
+    return html`<section class="now now-live preview"><div><p class="now-kicker">Chạy thử web</p>
+      <h2>${previewSteps[stopping ? "stopping" : live.step]}</h2>
+      <p>${live.commit ? html`Mã ở commit <span class="mono">${live.commit.slice(0, 10)}</span>. ` : ""}Dữ liệu nhập ở đây nằm trong database riêng và bị xóa khi dừng.</p></div>
+      <p class="preview-buttons">${live.web_url && !stopping ? html`<a class="button-link" href="${live.web_url}" target="_blank" rel="noopener">Mở web</a>` : ""}
+      ${run.writable && !stopping ? html`<button data-preview="stop">Dừng web</button>` : ""}</p></section>`;
+  }
+  if (!run.writable || run.run_locked || run.active_process) return "";
+  return html`${failed ? html`<div class="config-banner warn" role="alert"><span>${failed.error_code === "preview_docker_unavailable" ?
+      "Chưa chạy thử được web vì Docker chưa bật. Bật Docker Desktop rồi bấm lại." : "Lần chạy thử web gần nhất bị lỗi."}</span>
+      <details data-keep="preview-error"><summary>Chi tiết lỗi</summary><pre>${failed.error}</pre></details></div>` : ""}
+    <button data-preview="start">Chạy thử web</button>`;
+}
+
 export function header(ctx, run) {
   const fields = [["Giai đoạn / bước", [run.current_phase, run.stage].filter(Boolean).join(" / ")],
     ["Checkpoint đang chờ", checkpoint(run.pending_checkpoint)], ["Khóa run", run.run_locked ? "Harness đang giữ khóa" : "Đang rảnh"],
     ["Lỗi cuối", typeof run.last_error === "object" && run.last_error ? pretty(run.last_error) : run.last_error ?? "—"]];
   ctx.show("heading", html`<a href="#/runs" class="back">← Danh sách lần chạy</a>
     <div class="title-line"><h1>${run.use_case || "Run"}</h1><span class="chip">${statusLabel(run.status)}</span></div>
-    <p class="subtitle">Dự án ${run.dataset} · <span class="mono">${run.run_id}</span></p>${stopControls(run)}${closeControl(run)}
+    <p class="subtitle">Dự án ${run.dataset} · <span class="mono">${run.run_id}</span></p>${stopControls(run)}${previewControl(run)}${closeControl(run)}
     <details class="technical" data-keep="run-technical"><summary>Thông số kỹ thuật</summary>
       <dl class="facts">${fields.map(([k, v]) => html`<div><dt>${k}</dt><dd>${v}</dd></div>`)}</dl>
       <p class="actions"><strong>Lệnh được phép</strong> ${(run.allowed_next_actions || []).join(" · ") || "—"}</p></details>`);

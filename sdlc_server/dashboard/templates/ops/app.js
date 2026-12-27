@@ -1,5 +1,5 @@
 import { cadence, duration, href, html, pickPanel } from "./format.js";
-import { actionsTab, watch } from "./actions.js";
+import { actionsTab, startPreview, stopPreview, watch } from "./actions.js";
 import { evalPage, evalTab } from "./eval.js";
 import { promptsPage } from "./prompts.js";
 import { configPage } from "./config.js";
@@ -266,6 +266,20 @@ byId("heading").addEventListener("click", async event => {
   }
   button.disabled = false; // An unchanged heading is not drawn again.
   button.textContent = label;
+  refresh();
+});
+byId("heading").addEventListener("click", async event => {
+  const button = event.target.closest("button[data-preview]");
+  if (!button || !lastHeader) return;
+  const base = "/runs/" + encodeURIComponent(lastHeader.run_id), operation = lastHeader.active_process?.operation_id;
+  button.disabled = true;
+  try {
+    if (button.dataset.preview === "start") await startPreview(base, writeJson);
+    else await stopPreview(base, operation, writeJson);
+  } catch (err) {
+    window.alert(err.message);
+  }
+  button.disabled = false; // An unchanged heading is not drawn again.
   refresh();
 });
 const stopping = new Set();

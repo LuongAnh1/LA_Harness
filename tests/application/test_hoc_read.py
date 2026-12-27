@@ -78,7 +78,7 @@ def test_runs_and_header(ops):
                        "current_phase": "hoc_execution", "stage": "S1", "dataset": "conduit", "use_case": "UC4",
                        "pending_checkpoint": {"id": "cp", "kind": "base"}, "created_at": "2026", "updated_at": "2026-12",
                        "owner_interventions": 1, "acceptance_enabled": True, "prompt_source": "custom",
-                       "minutes": 3, "total_tokens": 24, "run_locked": False, "writable": False}
+                       "minutes": 3, "total_tokens": 24, "run_locked": False, "preview": None, "writable": False}
     assert service.list_runs("two")["runs"][0]["prompt_source"] == "unknown"
     assert service.manifest("run_b") == {"known": False}
     assert service.manifest("run_a")["phases"]["design"]["phase"] == "design"

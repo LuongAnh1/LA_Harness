@@ -268,6 +268,13 @@ Bảng thao tác hiển thị trạng thái, PID và liên kết tới log của
   **Chạy lại kiểm thử**/**Chạy lại phần giao diện**. Thao tác `acceptance-lane` vẫn dùng CLI hoặc API.
 - **Đóng lần chạy** ở đầu trang của run giữ nguyên dữ liệu và cho use case đó tạo run mới. **Mở lại lần chạy** đưa run về
   đúng chỗ đã dừng, khi không có run nào khác của cùng use case đang mở. CLI: `cancel-run`, `reopen-run`.
+- **Chạy thử web** ở đầu trang của run hiện ra khi run không có tiến trình nào, ở mọi phase (trước Phase 4 thì mã vẫn là
+  bản gốc của repo đích). Cần Docker. Harness cài thư viện vào worktree nếu chưa có, dựng một Postgres riêng từ
+  migration và seed của worktree, build web, bật API rồi hiện nút **Mở web**. Database của run không bị đụng tới. Với
+  Conduit, đăng nhập bằng `alice@example.com` / `conduit123`.
+- Trong lúc web chạy thử mở, run bị khóa. Chạy tiếp, trả lời câu hỏi hay duyệt thì trang hỏi trước, dừng web, xóa
+  database thử rồi mới gửi lệnh; lệnh CLI trên run đó bị từ chối. Tắt server thì web vẫn chạy. Log và trạng thái ở
+  `runs/<id>/preview/`; lần trước bị ngắt giữa chừng thì lần sau tự xóa database còn sót.
 
 Trang Cấu hình ghi file cấu hình runtime. Trang Prompt ghi kho prompt và có thể xuất bản sửa vào file prompt mặc định
 trong repo (tự xem diff rồi commit).
