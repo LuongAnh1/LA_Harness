@@ -1,13 +1,13 @@
 """Kiểm đề xuất cách chạy mà Refiner viết ngay sau bản nháp Requirement.
 
-Refiner nêu dấu hiệu, file dự kiến sửa, kiểu chạy và mục cấu hình muốn đổi. Owner chọn
-trước khi run đi tiếp.
+Refiner nêu điều tìm thấy ở từng dấu hiệu, file dự kiến sửa, kiểu chạy và mục cấu hình muốn
+đổi. Owner chọn trước khi run đi tiếp.
 
     cấu hình hiện tại → `presets` → `settings_table` (vào prompt)
     file JSON của Refiner → `proposal_issues` → `resolve` → cấu hình của run
 
-Máy kiểm hình dạng, file có thật, giới hạn giá trị và mức tối thiểu. Mức của từng dấu hiệu
-do agent chịu trách nhiệm."""
+Máy kiểm hình dạng, file có thật, giới hạn giá trị và mức tối thiểu của "một lượt". Cân nhắc
+các dấu hiệu để chọn kiểu chạy là việc của agent."""
 
 from __future__ import annotations
 
@@ -86,19 +86,17 @@ def proposal_issues(raw_text: str, data: dict, repo_file_exists: Callable[[str],
     if route not in ROUTES:
         issues.append(f"route must be one of {list(ROUTES)}.")
     if not _text(proposal.get("why")):
-        issues.append("why must say in one or two sentences why this route fits.")
+        issues.append("why must say why this route fits.")
+    if route in ROUTES[1:] and not _text(proposal.get("why_not_lighter")):
+        issues.append("why_not_lighter must say what the next lighter route would miss.")
 
     signs = proposal.get("signs")
     if not isinstance(signs, dict) or set(signs) != set(SIGNS) or not all(isinstance(item, dict) for item in signs.values()):
         issues.append(f"signs must be an object with exactly these entries: {', '.join(SIGNS)}.")
         signs = {}
     for name, sign in signs.items():
-        if sign.get("level") not in ROUTES:
-            issues.append(f"signs.{name}: level must be one of {list(ROUTES)}.")
-        elif route in ROUTES and ROUTES.index(sign["level"]) > ROUTES.index(route):
-            issues.append(f"route {route} is lighter than the sign {name} ({sign['level']}); the heaviest sign decides.")
-        if not _text(sign.get("why")):
-            issues.append(f"signs.{name}: why must be one sentence.")
+        if not _text(sign.get("finding")):
+            issues.append(f"signs.{name}: finding must say what you found.")
         files = sign.get("files")
         if not isinstance(files, list):
             issues.append(f"signs.{name}: files must be a list of repository paths.")
@@ -106,8 +104,6 @@ def proposal_issues(raw_text: str, data: dict, repo_file_exists: Callable[[str],
         missing = [str(path) for path in files if not _repo_path(path) or not repo_file_exists(path)]
         if missing:
             issues.append(f"signs.{name}: these files are not in the repository: {missing}.")
-        if not files and name != "open_questions" and sign.get("level") in ROUTES[1:]:
-            issues.append(f"signs.{name}: a level above {ROUTES[0]} needs at least one repository file as evidence.")
 
     issues += _file_issues(proposal.get("expected_files"), route, data, repo_file_exists)
     issues += _change_issues(proposal.get("changes"), data["presets"].get(route) if route in ROUTES else None, route)

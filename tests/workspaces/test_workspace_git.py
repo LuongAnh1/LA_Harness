@@ -373,7 +373,7 @@ class WorkspaceGitTests(unittest.TestCase):
             elif "# Propose how to run this use case" in prompt:
                 kind, role = "run_setup", "refiner"
                 self.assertEqual(draft_file.read_text(encoding="utf-8"), framed)
-                sign = {"level": "one_turn", "why": "One file.", "files": []}
+                sign = {"finding": "One file.", "files": []}
                 proposal = {
                     "signs": {name: sign for name in SIGNS}, "expected_files": [{"path": "src/new-file.ts", "new": True}],
                     "route": "fast", "why": "Small.", "changes": [],

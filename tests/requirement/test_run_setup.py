@@ -28,8 +28,10 @@ DATA = {"presets": presets(DEFAULT), "schema_root": "packages/db/prisma", "test_
 
 
 def proposal(route="one_turn", **over):
-    return {"route": route, "why": "One page.", "changes": [], "expected_files": [{"path": PAGE, "new": False}],
-            "signs": {name: {"level": "one_turn", "why": "Nothing else.", "files": []} for name in SIGNS}, **over}
+    return {"route": route, "why": "One page.", "changes": [],
+            "why_not_lighter": None if route == "one_turn" else "It skips QA.",
+            "expected_files": [{"path": PAGE, "new": False}],
+            "signs": {name: {"finding": "Nothing else.", "files": []} for name in SIGNS}, **over}
 
 
 def issues(value):
@@ -53,12 +55,11 @@ def _sign(name, **over):
     (proposal("fast"), "route must be one of"),
     (proposal(why=" "), "why must say"),
     (proposal(signs={}), "exactly these entries"),
-    (_sign("database", level="none"), "signs.database: level"),
-    (_sign("access", level="full", files=[PAGE]), "route one_turn is lighter than the sign access (full)"),
-    (_sign("access", why=""), "signs.access: why"),
+    (proposal("full", why_not_lighter=None), "why_not_lighter must say"),
+    (_sign("access", finding=""), "signs.access: finding"),
+    (_sign("access", files=None), "signs.access: files must be a list"),
     (_sign("access", files=["apps/web/Gone.tsx"]), "not in the repository: ['apps/web/Gone.tsx']"),
     (_sign("access", files=["../secret"]), "not in the repository"),
-    (_sign("access", level="full"), "needs at least one repository file"),
     (proposal(expected_files=[]), "expected_files must be a non-empty list"),
     (proposal(expected_files=[{"path": "C:/x.ts", "new": True}]), "expected_files must be a non-empty list"),
     (proposal(expected_files=[{"path": PAGE, "new": True}]), "already exists"),
@@ -84,12 +85,6 @@ def test_the_floors_hold_only_for_one_turn_and_do_not_count_tests():
     assert issues(proposal("final_review", expected_files=many)) == []
     tests = [{"path": f"{n}.test.tsx", "new": True} for n in range(9)]
     assert issues(proposal(expected_files=[{"path": PAGE, "new": False}, *tests])) == []
-
-
-def test_open_questions_need_no_file_and_a_heavier_route_than_the_signs_is_fine():
-    value = proposal("full")
-    value["signs"]["open_questions"]["level"] = "final_review"
-    assert issues(value) == []
 
 
 def test_resolve_applies_the_changes_to_the_route():
@@ -134,6 +129,7 @@ def test_the_flow_stops_with_the_proposal_before_any_review(tmp_path):
     with pytest.raises(RunSetupPending) as pending:
         flow._propose_setup(flow.record["rounds"], "draft.md", {"source": SOURCE})
     checkpoint = pending.value.checkpoint
+    assert checkpoint["type"] == "run_setup"
     assert checkpoint["proposal"]["setup"] == {"route": "one_turn", "values": {"requirement_reviews": 0}}
     assert checkpoint["default"] == {"route": "full", "values": DEFAULT} and checkpoint["proposal_issues"] == []
     assert checkpoint["questions"] == [{"id": "Q-1", "title": "Refusal status", "question": "Which status answers a refused request?"}]

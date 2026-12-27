@@ -84,8 +84,9 @@ function setupForm(cp, disabled, error) {
   const p = cp.proposal;
   return html`${hero("Cần quyết định", "Chọn cách chạy", p ? `Agent đề xuất: ${routeLabel(p.route)}. ${p.why}`
     : "Agent không đưa ra được đề xuất hợp lệ, nên chỉ còn cách chạy mặc định.")}
-    <section class="sheet">${p ? table("Dấu hiệu agent đã xét", ["Dấu hiệu", "Mức", "Vì sao", "File"],
-      Object.entries(p.signs).map(([name, s]) => [signLabel(name), routeLabel(s.level), s.why, s.files.join(", ") || "—"])) : ""}
+    <section class="sheet">${p?.why_not_lighter ? html`<p><strong>Vì sao không nhẹ hơn:</strong> ${p.why_not_lighter}</p>` : ""}
+      ${p ? table("Điều agent tìm thấy", ["Dấu hiệu", "Tìm thấy", "File"],
+      Object.entries(p.signs).map(([name, s]) => [signLabel(name), s.finding, s.files.join(", ") || "—"])) : ""}
       ${cp.questions.length ? html`<h3>Câu hỏi còn mở trong bản nháp</h3><ul>${cp.questions.map(q => html`<li>${q.question ?? q.title}</li>`)}</ul>` : ""}
       <form class="submit-bar" data-action="choose_run_setup"><p>${setupNote}</p><output>${error}</output>
       <button type="submit" class="primary" ${disabled ? "disabled" : ""}>Chạy theo mặc định</button></form></section>`;

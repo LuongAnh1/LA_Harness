@@ -17,7 +17,7 @@ const stages = { S0: "Chuẩn bị", S1: "Viết phần nền", S2: "Kiểm ph�
   S5: "Đánh giá toàn bộ thay đổi", SQ: "Kiểm thử theo tiêu chí", SA: "Nghiệm thu độc lập", SU: "Xem lại giao diện", S6: "Báo cáo" };
 export const stageLabel = stage => stages[stage] ?? stage;
 
-const checkpoints = { requirement_clarification: "trả lời câu hỏi", requirement_approval: "duyệt bản yêu cầu",
+const checkpoints = { run_setup: "chọn cách chạy", requirement_clarification: "trả lời câu hỏi", requirement_approval: "duyệt bản yêu cầu",
   design_approval: "duyệt thiết kế", implementation_plan_review: "duyệt kế hoạch", hoc_base_review: "duyệt phần nền",
   hoc_execution_review: "duyệt kết quả cuối" };
 export const checkpointLabel = type => checkpoints[type] ?? "duyệt " + (type ?? "bước này");

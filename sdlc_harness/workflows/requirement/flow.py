@@ -595,6 +595,7 @@ class _MarkdownFlow:
         raise RunSetupPending(
             {
                 "checkpoint": "run_setup",
+                "type": "run_setup",  # names the stop in the event log
                 "proposal": proposal and {**proposal, "setup": resolve(proposal, route_presets)},
                 "proposal_issues": issues,
                 "default": {"route": "full", "values": route_presets["full"]},

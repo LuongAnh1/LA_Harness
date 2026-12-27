@@ -12,25 +12,27 @@ look up what you still need. Do not edit the document.
   are off; the final review and the scenario checks still run.
 - `full`: every step is reviewed, the owner approves each step, and several agents may code in parallel.
 
-A lighter route is faster, but a wrong requirement or design is found late or not at all. When you hesitate between
-two routes, take the heavier one.
+## What to look at
 
-## The signs
+Look into each point and write down what you found, with the files that show it. These are facts for the owner, not
+scores: no single point decides the route.
 
-Give each sign the level of the column that fits. The heaviest sign decides the route.
+- `change_scope`: which parts of the product must change, and which of them must change together?
+- `database`: does the change only add something, or must stored rows, keys or constraints change?
+- `access`: does a rule about who may see or do something change, and how many places must follow it?
+- `existing_behavior`: which lists, counts or pages that people already use will behave differently?
+- `concurrency`: does the use case need its own rule for simultaneous actions, or is the ordinary outcome fine (the
+  last save wins, an existing constraint refuses the second)?
+- `open_questions`: what would a wrong answer cost: a small edit later, or another data model or access rule? The draft
+  asks about every observable detail, so the number of questions says little.
 
-| Sign | `one_turn` | `final_review` | `full` |
-| --- | --- | --- | --- |
-| `change_scope` | a few files of one package | the API and the web | many shared parts |
-| `database` | no change | a new field; stored rows stay valid as they are | stored rows, keys or constraints change |
-| `access` | who may see or do something stays the same | one clear rule | a rule every page and every API must follow |
-| `existing_behavior` | stays, apart from the one thing asked for | changes in one place | changes many lists or counts |
-| `concurrency` | nothing to consider | nothing to consider | simultaneous actions change the outcome |
-| `open_questions` | none, or a wrong choice is easy to change later | a few | many that depend on each other |
+A short request can reach far: look for every place that reads the same data or shows the same behavior.
 
-Judge the change the use case needs, not the length of its text: a short request can reach far. Before you call
-`database`, `access` or `existing_behavior` light, look for every place that reads the same data or shows the same
-behavior.
+## Choose the route
+
+Weigh the whole picture. Which mistakes are likely in this use case, and would the checks a route still has catch them?
+Too light costs rework after the code exists; too heavy costs hours of reviews and approvals that find nothing.
+Recommend the route you would choose yourself. The owner reads your reasons and may decide otherwise.
 
 ## Examples
 
@@ -53,8 +55,10 @@ proposals need none.
 
 ## The file
 
-- `signs`: all six. `why` is one sentence. `files` lists the existing repository files that show it; it may be empty
-  for a `one_turn` level and for `open_questions`.
+- `signs`: all six points. `finding` is one or two sentences. `files` lists the existing repository files that show it, or
+  `[]`.
+- `why`: the mistakes that are likely here and what catches them on this route.
+- `why_not_lighter`: what the next lighter route would miss; `null` for `one_turn`.
 - `expected_files`: the files you expect to change or add, including existing tests that check a behavior this change
   replaces. Search for such tests; they are often not next to the code.
 - `one_turn` allows at most {{MAX_FILES}} files that are not tests, and no file under `{{SCHEMA_ROOT}}`.
@@ -62,16 +66,17 @@ proposals need none.
 ```json
 {
   "signs": {
-    "change_scope": {"level": "one_turn", "why": "...", "files": ["path/to/file.tsx"]},
-    "database": {"level": "one_turn", "why": "...", "files": []},
-    "access": {"level": "one_turn", "why": "...", "files": []},
-    "existing_behavior": {"level": "one_turn", "why": "...", "files": []},
-    "concurrency": {"level": "one_turn", "why": "...", "files": []},
-    "open_questions": {"level": "one_turn", "why": "...", "files": []}
+    "change_scope": {"finding": "...", "files": ["path/to/file.tsx"]},
+    "database": {"finding": "...", "files": []},
+    "access": {"finding": "...", "files": []},
+    "existing_behavior": {"finding": "...", "files": []},
+    "concurrency": {"finding": "...", "files": []},
+    "open_questions": {"finding": "...", "files": []}
   },
   "expected_files": [{"path": "path/to/file.tsx", "new": false}, {"path": "path/to/file.test.tsx", "new": true}],
-  "route": "one_turn",
+  "route": "...",
   "why": "...",
+  "why_not_lighter": "...",
   "changes": [{"setting": "requirement_reviews", "value": 1, "why": "..."}]
 }
 ```

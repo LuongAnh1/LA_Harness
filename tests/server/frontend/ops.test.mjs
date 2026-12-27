@@ -439,12 +439,12 @@ test("renders escaped owner questions, restores choices and text, and isolates r
 });
 
 test("offers the default run setup and shows the proposal it comes from", () => {
-  const sign = { level: "one_turn", why: "<b>Một trang</b>", files: ["apps/web/Page.tsx"] };
+  const sign = { finding: "<b>Một trang</b>", files: ["apps/web/Page.tsx"] };
   const pending = { writable: true, run_id: "r", status: "waiting_run_setup", allowed_next_actions: ["choose_run_setup", "get_status"],
     pending_checkpoint: { checkpoint: "run_setup", questions: [{ id: "Q-1", title: "Mã lỗi", question: null }],
-      proposal: { route: "one_turn", why: "Nhỏ.", signs: { change_scope: sign } } } };
+      proposal: { route: "final_review", why: "Nhỏ.", why_not_lighter: "Thiếu QA.", signs: { change_scope: sign } } } };
   let body = String(actionContent(pending, [], new Map()));
-  for (const text of [/Agent đề xuất: Một lượt\. Nhỏ\./, /Phạm vi sửa/, /&lt;b&gt;Một trang/, /apps\/web\/Page\.tsx/, /<li>Mã lỗi<\/li>/])
+  for (const text of [/Agent đề xuất: Review cuối\. Nhỏ\./, /Vì sao không nhẹ hơn:<\/strong> Thiếu QA\./, /Phạm vi sửa/, /&lt;b&gt;Một trang/, /apps\/web\/Page\.tsx/, /<li>Mã lỗi<\/li>/])
     assert.match(body, text);
   assert.match(body, /data-action="choose_run_setup"/);
   assert.doesNotMatch(body, /Hiện không có việc nào|class="primary" disabled/);
@@ -721,6 +721,11 @@ test("the story names known steps, keeps unknown ones and escapes everything", (
     { type: "checkpoint_approved", at, checkpoint_type: "requirement_clarification" }];
   assert.equal(String(overview({ id: "r" }, { status: "requirement_drafting", phases }, progress({ story: answered }))).match(/Đã trả lời câu hỏi/g).length, 1);
   assert.match(body, /16 câu hỏi, chưa trả lời<[\s\S]*Chia việc cho các agent/);
+});
+
+test("names the run setup stop in the story of a run", () => {
+  assert.equal(storyRow({ type: "checkpoint_opened", checkpoint_type: "run_setup" }).title, "Dừng lại, chờ chủ dự án chọn cách chạy");
+  assert.equal(storyRow({ type: "checkpoint_approved", checkpoint_type: "run_setup" }).title, "Đã chọn cách chạy");
 });
 
 test("the home page introduces the phases and shows only runs that run or need this owner", async () => {
