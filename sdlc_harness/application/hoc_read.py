@@ -221,6 +221,15 @@ def _run_locked(run):
     return _lock_held(_path(locks, f"source-{hashlib.sha256(state['source_ref'].encode('utf-8')).hexdigest()}.lock"))
 
 
+def _preview(run):
+    """The web opened from a resting run, or why the last one failed. A killed one leaves only a stale file."""
+    status = _json(run, "preview/status.json")
+    locks = _path(run.parent.parent, "locks")
+    if status and (status["step"] == "failed" or _lock_held(_path(locks, f"preview-{run.name}.lock"))):
+        return status
+    return None
+
+
 # First heading of the prompt a turn was sent -> the step it does. Edited prompts may lose it: the page then names the role.
 _STEPS = {
     "Write the requirements": "requirement_draft", "Review the requirements": "requirement_review",
@@ -526,7 +535,7 @@ class HocReadService:
             total = _total()
             for call in _calls(run):
                 _add(total, call["data"])
-            runs.append({**_summary(run, state), "root": label, "run_locked": _run_locked(run),
+            runs.append({**_summary(run, state), "root": label, "run_locked": _run_locked(run), "preview": _preview(run),
                          "writable": self._writable(run), "minutes": total["minutes"],
                          "total_tokens": total["total_tokens"],
                          **({"unmetered_turns": total["unmetered_turns"]} if "unmetered_turns" in total else {}),
@@ -597,7 +606,7 @@ class HocReadService:
                     add_files(step, phase)
         for dirname in ("hoc_execution", "hoc_execution_inputs"):
             add_files(_path(run, dirname), "execution")
-        return self._public({**_summary(run, state), "run_locked": _run_locked(run),
+        return self._public({**_summary(run, state), "run_locked": _run_locked(run), "preview": _preview(run),
                              "stop_request": _json(run, "stop_request.json"), "writable": self._writable(run),
                              **{key: state.get(key) for key in ("allowed_next_actions", "last_error", "recoveries", "hoc_call_active")},
                              "phases": phases, "flow": _json(run, "hoc_execution/flow_v1.json")})

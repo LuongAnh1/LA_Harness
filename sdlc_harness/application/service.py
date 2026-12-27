@@ -39,6 +39,7 @@ from ..workflows.design.workflow import HocDesignWorkflow
 from ..workflows.plan.workflow import HocPlanWorkflow
 from ..workflows.requirement.workflow import HocRequirementWorkflow
 from ..workflows.execution.workflow import HocExecutionWorkflow
+from ..workflows.preview import run_preview
 from ..workflows.run_closing import cancel_run, reopen_run
 from ..workflows.workspace_cleanup import WorkspaceCleanupWorkflow
 
@@ -115,6 +116,7 @@ class ApplicationService:
             "adjust-budget",
             "cancel-run",
             "reopen-run",
+            "preview-app",
         }:
             run_id = self._required_text(command, "run_id")
             with store.run_lock(run_id):
@@ -376,10 +378,12 @@ class ApplicationService:
                 answers=answers,
                 answered_by=self._required_text(command, "answered_by"),
             )
-        if name in {"cancel-run", "reopen-run"}:
+        if name in {"cancel-run", "reopen-run", "preview-app"}:
             store = RuntimeStore(repo_root=settings.repo_root, runtime_root=settings.runtime_root)
             if state is None:
                 state = store.read_state(self._required_text(command, "run_id"))
+            if name == "preview-app":
+                return run_preview(settings, store, state)
             return (cancel_run if name == "cancel-run" else reopen_run)(store, state)
         if name == "cleanup-run-workspace":
             return WorkspaceCleanupWorkflow(settings).cleanup(

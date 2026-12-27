@@ -26,7 +26,8 @@ const commands = { start_or_get_run: "Tạo lần chạy", answer_markdown_quest
   continue_run: "Chạy tiếp", resume_execution: "Mở lại thực thi", restart_execution: "Làm lại phần thực thi",
   restart_plan: "Lập lại kế hoạch", rerun_qa: "Chạy lại kiểm thử", rerun_qa_review: "Chấm lại kiểm thử",
   rerun_ux: "Chạy lại phần giao diện", adjust_budget: "Đổi giới hạn sửa", acceptance_lane: "Nghiệm thu độc lập",
-  cancel_run: "Đóng lần chạy", reopen_run: "Mở lại lần chạy", interrupted_resume: "Chạy tiếp sau khi bị ngắt" };
+  cancel_run: "Đóng lần chạy", reopen_run: "Mở lại lần chạy", preview_app: "Chạy thử web",
+  interrupted_resume: "Chạy tiếp sau khi bị ngắt" };
 export const commandLabel = command => commands[command?.replaceAll("-", "_")] ?? command;
 
 const budgets = { hoc_qa_repairs: "Sửa sau kiểm thử", hoc_integration_repairs: "Sửa khi tích hợp", hoc_ux_repairs: "Sửa giao diện" };

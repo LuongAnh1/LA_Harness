@@ -46,11 +46,16 @@ export function pickPanel(root, key) {
   for (const b of root.querySelectorAll("[data-panel]")) b.setAttribute("aria-pressed", b.dataset.panel === key);
   for (const s of root.querySelectorAll("[data-panel-body]")) s.hidden = s.dataset.panelBody !== key;
 }
+// The web opened from a resting run holds the run lock, but no Harness step is running then.
+export function previewOf(header) {
+  if (header?.preview && header.preview.step !== "failed") return header.preview;
+  return header?.active_process?.command === "preview_app" ? { step: "starting" } : null;
+}
 export function active(header) {
-  return Boolean(header?.run_locked || header?.hoc_call_active);
+  return Boolean((header?.run_locked && !previewOf(header)) || header?.hoc_call_active);
 }
 export function cadence(header) {
-  return active(header) ? 5000 : 30000;
+  return active(header) || previewOf(header) ? 5000 : 30000;
 }
 export function checkpoint(cp) {
   return cp ? [cp.kind, cp.id].filter(Boolean).join(" · ") : "—";

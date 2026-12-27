@@ -385,7 +385,7 @@ test("turn window puts the document, commands and prompt in panels and escapes t
   assert.match(await view({ active: true, started_at: "2026-01-01T00:00:00Z" }), /data-since="2026-01-01T00:00:00Z"[\s\S]*chưa làm xong/);
 });
 
-const { actionContent, answerSummary, approvalMatches, shortArguments } = await import(opsModule("actions.js"));
+const { actionContent, answerSummary, approvalMatches, releaseRun, shortArguments, startPreview } = await import(opsModule("actions.js"));
 const ownerQuestions = [
   { id: "Q-1", question: "Có <b>nháp</b>?", category: "<scope>", proposed_blocking: true, recommended_option: "A",
     options: [{ key: "A", answer: "Có" }, { key: "B", answer: "<Chưa>" }] },
@@ -501,6 +501,8 @@ test("shows only permitted short actions and requires a reason and an integer re
   draft.set("budget_id", "hoc_ux_repairs");
   assert.doesNotMatch(render(), /disabled>Đổi giới hạn sửa/);
   assert.match(render(), /value="hoc_ux_repairs" selected/);
+  // The API takes every action argument as text; a number was refused with 400.
+  assert.deepEqual(shortArguments("adjust_budget", draft), { reason: "thêm lượt", budget_id: "hoc_ux_repairs", limit: "0" });
   const busy = String(actionContent(pending, [{ command: "restart-plan", operation_status: "running", error_code: "<mã>" }],
     draft, "restart-plan"));
   assert.match(busy, /Đang chạy: Lập lại kế hoạch/);
@@ -509,7 +511,8 @@ test("shows only permitted short actions and requires a reason and an integer re
   assert.match(busy, /disabled>Đổi giới hạn sửa/);
 });
 
-const { closeControl, stopControls, stopMessage } = await import(opsModule("run.js"));
+const { closeControl, previewControl, stopControls, stopMessage } = await import(opsModule("run.js"));
+const { active: harnessWorking } = await import(formatUrl);
 
 test("stop controls follow the run lock, process owner and pending request", () => {
   const run = { run_id: "r", writable: true, run_locked: true };
@@ -529,6 +532,60 @@ test("stop controls follow the run lock, process owner and pending request", () 
   assert.match(String(stopControls(run)), /Dừng ngay/);
   assert.match(stopMessage("now", 345), /345.*mọi tiến trình con.*mất phần dở.*Chạy tiếp.*Chạy lại kiểm thử.*Chạy lại phần giao diện/);
   assert.match(stopMessage("after_turn"), /trước lượt agent kế tiếp.*được làm xong.*Chạy tiếp/);
+});
+
+test("a resting run of any phase can open its web, and an open one offers the link and the stop", () => {
+  const run = { run_id: "r", writable: true, run_locked: false, status: "waiting_requirement_approval" };
+  for (const status of ["waiting_requirement_approval", "waiting_implementation_plan_review", "hoc_executing", "cancelled"])
+    assert.match(String(previewControl({ ...run, status })), /data-preview="start">Chạy thử web/);
+  for (const other of [{ writable: false }, { run_locked: true }, { active_process: { command: "continue_run" } }])
+    assert.equal(previewControl({ ...run, ...other }), "");
+
+  const starting = { ...run, run_locked: true, active_process: { command: "preview_app" }, preview: null };
+  assert.match(String(previewControl(starting)), /Đang chuẩn bị[\s\S]*data-preview="stop"/);
+  const ready = { ...starting, preview: { step: "ready", commit: "0123456789abcdef", web_url: "http://127.0.0.1:41001" } };
+  assert.match(String(previewControl(ready)), /Web đang chạy[\s\S]*0123456789<[\s\S]*href="http:\/\/127\.0\.0\.1:41001" target="_blank"[\s\S]*Dừng web/);
+  assert.doesNotMatch(String(previewControl({ ...ready, writable: false })), /<button/);
+  assert.doesNotMatch(String(previewControl({ ...ready, stop_request: {} })), /<button|href=/);
+  assert.equal(stopControls(ready), "");
+  assert.equal(closeControl(ready), "");
+  assert.equal(cadence(ready), 5000);
+  assert.equal(harnessWorking(ready), false); // nothing of Harness is running
+
+  const failed = { ...run, preview: { step: "failed", error_code: "preview_failed", error: "<lỗi>" } };
+  assert.match(String(previewControl(failed)), /bị lỗi[\s\S]*&lt;lỗi&gt;[\s\S]*data-preview="start"/);
+  assert.match(String(previewControl({ ...failed, preview: { ...failed.preview, error_code: "preview_docker_unavailable" } })), /Docker chưa bật/);
+  assert.equal(cadence(failed), 30000);
+});
+
+test("starting the web returns when its process is up and tells why it did not start", async () => {
+  const answers = [{ operation_id: "op" }, { operation_status: "queued" }, { operation_status: "running", process: { pid: 1 } }];
+  await startPreview("/runs/r", async () => answers.shift());
+  assert.equal(answers.length, 0);
+  const refused = [{ operation_id: "op" }, { operation_status: "failed", error: { message: "locked" } }];
+  await assert.rejects(startPreview("/runs/r", async () => refused.shift()), /locked/);
+});
+
+test("a command waits for the owner to agree and for the open web to be gone", async () => {
+  const sent = [], header = { active_process: { command: "preview_app", operation_id: "op" } };
+  const request = async (method, path, body) => {
+    sent.push(method + " " + path + (body ? " " + body.mode : ""));
+    return path === "/runs/r/hoc" ? header : { command: "preview_app", operation_status: "succeeded" };
+  };
+  const asked = [];
+  globalThis.window = { confirm: text => { asked.push(text); return asked.length > 1; } };
+  try {
+    assert.equal(await releaseRun("/runs/r", request), false);
+    assert.deepEqual(sent.splice(0), ["GET /runs/r/hoc"]);
+    assert.equal(await releaseRun("/runs/r", request), true);
+    assert.deepEqual(sent.splice(0), ["GET /runs/r/hoc", "POST /runs/r/stop after_turn", "GET /operations/op"]);
+    assert.match(asked[0], /xóa database thử/);
+    header.active_process = null;
+    assert.equal(await releaseRun("/runs/r", request), true);
+    assert.equal(asked.length, 2);
+  } finally {
+    delete globalThis.window;
+  }
 });
 
 test("a resting run can be closed and a closed one reopened, never from another root or while working", () => {

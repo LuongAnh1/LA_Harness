@@ -7,9 +7,9 @@ import io
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from sdlc_server.http import main
+from sdlc_server.http import SdlcRequestHandler, main
 
 
 class HttpProcessEntrypointTests(unittest.TestCase):
@@ -54,6 +54,22 @@ class HttpProcessEntrypointTests(unittest.TestCase):
 
         self.assertEqual(exit_code, 1)
         self.assertIn('"error_code": "api_config_invalid"', stderr.getvalue())
+
+    def test_a_browser_that_left_before_the_answer_is_not_an_error(self) -> None:
+        """The ops page drops its running request on every page change; Windows reports that as WinError 10053."""
+
+        for allowed_writes in (0, 1):  # gone before the headers, gone before the body
+            for send in (lambda h: h._write_json(200, {"ok": True}),
+                         lambda h: h._write_bytes(200, b"x", media_type="text/plain")):
+                with self.subTest(allowed_writes=allowed_writes):
+                    handler = object.__new__(SdlcRequestHandler)
+                    handler.command, handler.request_version = "GET", "HTTP/1.1"
+                    handler.requestline, handler.client_address = "GET / HTTP/1.1", ("127.0.0.1", 1)
+                    handler.wfile = Mock()
+                    handler.wfile.write.side_effect = [None] * allowed_writes + [ConnectionAbortedError(10053, "aborted")]
+                    send(handler)
+                    self.assertEqual(handler.wfile.write.call_count, allowed_writes + 1)
+                    self.assertTrue(handler.close_connection)
 
 
 if __name__ == "__main__":

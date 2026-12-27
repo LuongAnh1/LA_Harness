@@ -720,13 +720,16 @@ class SdlcRequestHandler(BaseHTTPRequestHandler):
         self.send_header("Connection", "close")
         for key, value in (headers or {}).items():
             self.send_header(key, value)
-        self.end_headers()
+        self._finish(body)
+
+    def _finish(self, body: bytes) -> None:
         self.close_connection = True
-        if self.command != "HEAD":
-            try:
+        try:
+            self.end_headers()
+            if self.command != "HEAD":
                 self.wfile.write(body)
-            except (BrokenPipeError, ConnectionResetError):
-                pass
+        except ConnectionError:
+            pass  # The browser left before the answer, as the ops page does on every page change.
 
     def _write_bytes(self, status: int, body: bytes, *, media_type: str, run_file: bool = False) -> None:
         self.send_response(status)
@@ -744,13 +747,7 @@ class SdlcRequestHandler(BaseHTTPRequestHandler):
             "base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
         )
         self.send_header("Connection", "close")
-        self.end_headers()
-        self.close_connection = True
-        if self.command != "HEAD":
-            try:
-                self.wfile.write(body)
-            except (BrokenPipeError, ConnectionResetError):
-                pass
+        self._finish(body)
 
 
 def create_server(

@@ -92,6 +92,12 @@ ACTION_SPECS: dict[str, dict[str, Any]] = {
         "optional": set(),
         "confirmation": "confirm",
     },
+    "preview_app": {
+        "command": "preview-app",
+        "required": set(),
+        "optional": set(),
+        "confirmation": "standard",
+    },
     "cleanup_run_workspace": {
         "command": "cleanup-run-workspace",
         "required": set(),

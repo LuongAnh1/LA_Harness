@@ -1,4 +1,4 @@
-import { empty, fileLink, href, html, number, panelBodies, panelTabs, pickPanel, table, time } from "./format.js";
+import { empty, fileLink, href, html, number, panelBodies, panelTabs, pickPanel, previewOf, table, time } from "./format.js";
 import { budgetLabel, checkpointLabel, commandLabel, operationLabel, statusLabel } from "./labels.js";
 import { loadReview, reviewPanels, reviewStatList, reviewStats } from "./review.js";
 
@@ -91,7 +91,7 @@ export function shortArguments(action, draft, reruns = {}) {
   if (action !== "adjust_budget") return { reason };
   const budget_id = draft.get("budget_id") ?? budgets[0];
   const raw = (draft.get("limit") ?? "").trim(), limit = Number(raw);
-  return raw && Number.isSafeInteger(limit) && limit >= 0 && budgets.includes(budget_id) ? { reason, budget_id, limit } : null;
+  return raw && Number.isSafeInteger(limit) && limit >= 0 && budgets.includes(budget_id) ? { reason, budget_id, limit: String(limit) } : null;
 }
 
 function shortForm(action, draft, disabled, error, pending, reruns) {
@@ -173,6 +173,38 @@ export async function watch(state, receipt, request, refreshRun) {
   refreshRun();
 }
 
+// Returns once its process is up, so the next reading of the run already shows it.
+export async function startPreview(base, request) {
+  const { operation_id } = await request("POST", base + "/actions", { action: "preview_app", requested_by: "owner", arguments: {} },
+    { "Idempotency-Key": crypto.randomUUID() });
+  for (;;) {
+    const op = await request("GET", "/operations/" + operation_id);
+    if (op.process) return;
+    if (!active(op)) throw new Error(op.error?.message ?? op.operation_status);
+    await new Promise(resolve => setTimeout(resolve, 500));
+  }
+}
+
+export async function stopPreview(base, operation, request) {
+  try {
+    await request("POST", base + "/stop", { mode: "after_turn", reason: "Dừng web chạy thử" });
+  } catch (err) {
+    if (!err.message.startsWith("run_not_running")) throw err; // It ended by itself; its result still tells how.
+  }
+  const state = { draft: new Map() };
+  await watch(state, { operation_id: operation }, request, () => {});
+  if (state.error) throw new Error(state.notice);
+}
+
+// Every command needs the run to itself, so an open web is stopped first, only with the owner's consent.
+export async function releaseRun(base, request) {
+  const { active_process } = await request("GET", base + "/hoc");
+  if (active_process?.command !== "preview_app") return true;
+  if (!window.confirm("Web chạy thử của lần chạy này đang mở.\nCần dừng web và xóa database thử trước khi làm tiếp. Dữ liệu đã nhập trên web đó sẽ mất.")) return false;
+  await stopPreview(base, active_process.operation_id, request);
+  return true;
+}
+
 export async function actionsTab(ctx, header, request, refresh) {
   // Operations and rerun commits belong to this server's own runtime root.
   const [pending, history] = await Promise.all([ctx.json(ctx.base + "/hoc/pending"),
@@ -201,9 +233,9 @@ export async function actionsTab(ctx, header, request, refresh) {
   const refreshRun = () => {
     if (location.hash.split(/[/?]/)[2] === ctx.id) refresh();
   };
-  const current = history.operations.find(active);
+  const current = history.operations.find(op => active(op) && op.command !== "preview_app");
   if (current && !state.sending) void watch(state, current, request, refreshRun);
-  const busy = state.sending || current?.command || state.operation || (header.run_locked ? "một bước của Harness" : "");
+  const busy = state.sending || current?.command || state.operation || (header.run_locked && !previewOf(header) ? "một bước của Harness" : "");
   ctx.show("content", actionContent(pending, history.operations, draft, busy, state.notice, state.formError, reruns, review));
   const root = document.getElementById("owner-actions");
   const showPanel = key => pickPanel(root, key ?? root.querySelector("[data-panel]")?.dataset.panel);
@@ -259,6 +291,7 @@ export async function actionsTab(ctx, header, request, refresh) {
     root.querySelectorAll("button").forEach(button => { button.disabled = true; });
     root.querySelector("#action-busy").textContent = "Đang gửi: " + commandLabel(action) + "…";
     try {
+      if (!await releaseRun(ctx.base, request)) return;
       const receipt = await request("POST", ctx.base + "/actions", body, { "Idempotency-Key": state.retry.key });
       state.retry = null;
       void watch(state, receipt, request, refreshRun);
