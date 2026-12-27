@@ -219,12 +219,16 @@ class CodexPhaseWorker(_PhaseWorkspace):
     ) -> tuple[LlmCompletion, str]:
         refs = (*editable_refs, output_ref) if output_ref is not None else editable_refs
         allowed = {self._checked_path(root, ref) for ref in refs}
+        present = set((root / _LOCAL_DOCS).rglob("*"))
         # Design's reviewer-final and Phase 4's reviewer-final need separate threads.
         reply = self.codex.turn(role=f"phase-{role or 'worker'}", root=root, task=task, timeout=timeout)
         changes = dict.fromkeys((*reply.outside, *reply.touched))
         denied = []
         for ref in changes:
             path = Path(os.path.abspath(root / ref))
+            # A helper file that the agent made next to its output and removed again leaves nothing behind.
+            if path.is_relative_to(root / _LOCAL_DOCS) and path not in present and not os.path.lexists(path):
+                continue
             if path not in allowed or path.resolve() != path:
                 denied.append(ref)
         if denied:

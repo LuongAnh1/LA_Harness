@@ -96,7 +96,8 @@ def phase_worktree(root):
         yield
 
 
-@pytest.mark.parametrize("case", ["written", "missing", "ok", "ok_with_file", "outside_scope", "outside_root"])
+@pytest.mark.parametrize("case", ["written", "missing", "ok", "ok_with_file", "outside_scope", "outside_root",
+                                  "temp_removed", "outside_temp_left", "outside_input_removed"])
 def test_phase_worker_checks_delivered_files_and_file_changes(tmp_path, case):
     settings = load_settings(root=tmp_path, runtime_root=tmp_path / "runtime")
     root = tmp_path / "worktree"
@@ -104,6 +105,7 @@ def test_phase_worker_checks_delivered_files_and_file_changes(tmp_path, case):
     with phase_worktree(root):
         output = adapter.reserve("check", ".md")
         editable = adapter.local_ref("draft.md")
+        given = adapter.stage("given", ".json", "{}")
 
         def script(cwd, task, role, model):
             assert (cwd, task, role, model) == (root.resolve(), "unchanged prompt", "reviewer", "doing")
@@ -116,12 +118,21 @@ def test_phase_worker_checks_delivered_files_and_file_changes(tmp_path, case):
                 changes.append("README.md")
             if case == "outside_root":
                 changes.append(str(tmp_path / "outside.md"))
+            if case in {"temp_removed", "outside_temp_left"}:
+                temp = root / "docs/sdlc-local/reorder.py"
+                temp.write_text("pass", encoding="utf-8")
+                changes.append(str(temp))
+                if case == "temp_removed":
+                    temp.unlink()
+            if case == "outside_input_removed":
+                (root / given).unlink()
+                changes.append(given)
             return ("OK" if case.startswith("ok") else output), changes
 
         with phase_runner(script):
             kwargs = dict(task="unchanged prompt", timeout=90, role="reviewer", output_ref=output,
                           editable_refs=(editable,), allow_ok=True, exclusive=False)
-            if case in {"written", "ok"}:
+            if case in {"written", "ok", "temp_removed"}:
                 completion, thread = adapter.turn(**kwargs)
                 assert completion.content == ("OK" if case == "ok" else output)
                 assert thread == "test-phase-reviewer" and completion.usage["total_tokens"] == 112
