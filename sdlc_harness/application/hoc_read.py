@@ -77,7 +77,8 @@ def _path(base, relative):
         path = path / part
         if _linked(path):
             raise HarnessError("invalid_path_parameter", "Linked paths are unavailable.")
-    if not path.resolve().is_relative_to(base):
+    # The folder, not the file: Windows may resolve a file that is being replaced to a \\?\ path.
+    if not path.parent.resolve().is_relative_to(base):
         raise HarnessError("invalid_path_parameter", "Path outside the run.")
     return path
 

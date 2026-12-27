@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from sdlc_harness.application.hoc_read import HocReadService, MAX_FILE_BYTES, MAX_TEXT
+from sdlc_harness.application.hoc_read import HocReadService, MAX_FILE_BYTES, MAX_TEXT, _preview
 from sdlc_harness.core.errors import HarnessError
 from sdlc_harness.storage.locks import WorkspaceFileLock
 from sdlc_harness.storage.runtime import RuntimeStore
@@ -318,6 +318,16 @@ def test_stages_follow_markers_and_keep_only_display_fields(ops):
     assert not empty["unassigned"]
     assert all(s == {"status": "not_started", "spans": [], "rows": [], "documents": []}
                for s in empty["stages"].values())
+
+
+def test_a_file_being_replaced_is_still_inside_its_run(ops, monkeypatch):
+    # While a file is replaced, Windows may resolve it to a \\?\ path that no longer looks like a child of the run.
+    _, run = ops
+    write(run / "preview/status.json", {"step": "failed"})
+    resolve = Path.resolve
+    monkeypatch.setattr(Path, "resolve", lambda self, strict=False: Path("\\\\?\\" + str(self))
+                        if self.name == "status.json" else resolve(self, strict))
+    assert _preview(run) == {"step": "failed"}
 
 
 def test_run_config_compares_typed_values_before_masking_paths(tmp_path, monkeypatch):
