@@ -75,6 +75,8 @@ def _sign(name, **over):
     (proposal(changes=[{"setting": "requirement_reviews", "value": True, "why": "x"}]), "must be one of [0, 1, 2]"),
     (proposal(changes=[{"setting": "requirement_reviews", "value": 0, "why": "x"}]), "already has the value 0"),
     (proposal(changes=[{"setting": "requirement_reviews", "value": 1}]), "needs a why"),
+    (proposal("final_review", changes=[{"setting": "ux", "value": True, "why": "x"}, {"setting": "qa", "value": False, "why": "x"}]),
+     "ux needs qa or acceptance_lane"),
     (proposal(changes=[{"setting": "requirement_reviews", "value": 1, "why": "x"}] * 2), "more than once"),
 ])
 def test_each_broken_proposal_names_its_problem(value, expected):
@@ -92,7 +94,7 @@ def test_the_floors_hold_only_for_one_turn_and_do_not_count_tests():
 def test_resolve_applies_the_changes_to_the_route():
     setup = resolve(proposal("final_review", changes=[{"setting": "design_reviews", "value": 1, "why": "x"}]), DATA["presets"])
     assert setup["route"] == "final_review" and setup["values"]["design_reviews"] == 1
-    assert setup["values"]["execution"] == "serial" and "ux" not in setup["values"]
+    assert setup["values"]["execution"] == "serial" and setup["values"]["ux"] is False
     assert resolve(proposal("full"), DATA["presets"]) == {"route": "full", "values": DEFAULT}
 
 
@@ -109,9 +111,11 @@ def test_the_owner_changes_only_the_settings_of_the_picked_route():
     assert setup == {"route": "final_review", "values": {**routes["final_review"], "design_reviews": 1, "stop_plan": True,
                                                          "execution": "auto"}}
     assert owner_setup("full", {}, routes) == {"route": "full", "values": DEFAULT}
+    assert owner_setup("final_review", {"ux": "true"}, routes)["values"]["ux"] is True  # one coding agent has it too
     assert routes["final_review"]["design_reviews"] == 0  # the preset itself stays
     for route, written, message in [
-        ("fast", {}, "route must be one of"), ("final_review", {"ux": "true"}, "not a setting of the route"),
+        ("fast", {}, "route must be one of"), ("final_review", {"acceptance_lane": "true"}, "not a setting of the route"),
+        ("final_review", {"ux": "true", "qa": "false"}, "ux needs qa or acceptance_lane"),
         ("full", {"design_reviews": "3"}, "must be one of 0, 1, 2"), ("full", {"qa": "yes"}, "must be one of true, false"),
     ]:
         with pytest.raises(ValueError, match=message):

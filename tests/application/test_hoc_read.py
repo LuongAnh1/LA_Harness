@@ -537,18 +537,29 @@ def test_progress_tells_the_execution_from_its_journal(ops):
             {"sc": "SC-2", "ac": "AC-1", "verdict": "satisfied"}, {"sc": "SC-2", "ac": "AC-2", "verdict": "weak_evidence"}]},
         {"type": "PipelineFinished", "agent_id": "integration", "status": "failed", "stage": "browser_e2e", "attempt": 1,
          "browser_only_failure": True, "started_at": at(14), "ended_at": at(16)},
+        {"type": "StageStarted", "agent_id": "integration", "stage": "SU", "started_at": at(16)},
+        {"type": "UxEvidenceRun", "agent_id": "integration", "status": "passed", "tag": "before"},
+        {"type": "UxDossier", "agent_id": "integration"},
+        measured("reviewer-ux", "ux_review", 16, 17), {"type": "UxReview", "agent_id": "integration", "findings": [{}, {}]},
+        measured("ux", "ux_fix", 17, 18), {"type": "UxFixAnswer", "agent_id": "integration", "rows": [{"id": "AX-1"}, {"id": "UX-1"}, {"id": "UX-2"}]},
+        {"type": "UxTurnChecked", "agent_id": "integration", "status": "accepted"},
+        measured("reviewer-ux", "ux_recheck", 18, 19), {"type": "UxRecheck", "agent_id": "integration", "verdicts": [
+            {"verdict": "resolved"}, {"verdict": "not_resolved"}]},
+        {"type": "UxDossier", "agent_id": "integration", "ax": 2},
+        {"type": "UxEvidenceRun", "agent_id": "integration", "status": "passed", "tag": "after"},
     ])
-    calls = [("base", 2), ("reviewer-scope-base", 4), ("base", 5), ("qa-g1", 12), ("reviewer-qa-g1", 14), ("unknown", 15)]
+    calls = [("base", 2), ("reviewer-scope-base", 4), ("base", 5), ("qa-g1", 12), ("reviewer-qa-g1", 14), ("unknown", 15),
+             ("reviewer-ux", 17), ("ux", 18), ("reviewer-ux", 19)]
     write(run / "events.jsonl", [
         {"type": "checkpoint_approved", "timestamp": at(1), "phase": "hoc_execution", "data": {"checkpoint_type": "implementation_plan_review"}},
         *({"type": "codex_call_completed", "timestamp": at(minute), "phase": "hoc_execution", "data": {"role": role}} for role, minute in calls)])
-    for role in ("base", "qa-g2"):  # What a turn does now is told by its order, or by its role.
+    for role in ("base", "qa-g2", "ux", "reviewer-ux"):  # What a turn does now is told by its order, or by its role.
         path = artifacts / f"codex_{role}_now_prompt.txt"
         path.write_text("# Work turn", encoding="utf-8")
         os.utime(path, (20 * 60, 20 * 60))
     told = service.progress("run_a")
     rows = [{key: value for key, value in row.items() if key in (
-        "stage", "check", "step", "cause", "number", "rejected", "total", "passed", "groups", "scenarios", "result", "failed_stage")
+        "stage", "check", "step", "cause", "number", "rejected", "total", "passed", "groups", "scenarios", "result", "failed_stage", "found", "tag")
         and value is not None} for row in told["story"]]
     assert told["story"][0]["phase"] == "plan" and "stage" not in told["story"][0]
     assert rows[1:] == [
@@ -562,8 +573,16 @@ def test_progress_tells_the_execution_from_its_journal(ops):
         {"stage": "SQ", "step": "qa_review", "number": 1, "total": 1, "passed": 0},
         {"stage": "SQ"},
         {"stage": "SQ", "check": "pipeline", "result": "failed", "failed_stage": "browser_e2e"},
+        {"stage": "SU", "check": "ux_run", "result": "passed", "tag": "before"},
+        {"stage": "SU", "check": "ux_measure", "found": 1},
+        {"stage": "SU", "step": "ux_review", "number": 1, "found": 2},
+        {"stage": "SU", "step": "ux_fix", "number": 1},
+        {"stage": "SU", "check": "turn", "step": "ux_fix", "result": "queued"},
+        {"stage": "SU", "step": "ux_recheck", "number": 1, "total": 2, "passed": 1},
+        {"stage": "SU", "check": "ux_measure", "found": 2},
+        {"stage": "SU", "check": "ux_run", "result": "passed", "tag": "after"},
     ]
-    assert told["last"] == {"event": "PipelineFinished", "stage": "SQ", "result": "failed", "attempt": 1, "browser_only": True}
+    assert told["last"] == {"event": "UxEvidenceRun", "stage": "SU", "result": "passed", "attempt": None, "tag": "after", "browser_only": False}
     with WorkspaceFileLock(locks / "codex-run_a-base.lock"), WorkspaceFileLock(locks / "codex-run_a-qa-g2.lock"):
         active = {turn["role"]: (turn["step"], turn["cause"]) for turn in service.progress("run_a")["active"]}
     assert active == {"base": ("fix", "scope_rejected"), "qa-g2": ("qa", None)}

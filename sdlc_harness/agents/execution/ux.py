@@ -61,16 +61,21 @@ _KINDS = (
 )
 
 
-def review_packet(view_md, *, web_url, ax, guidance, role="reviewer-ux", acceptance=False) -> str:
+def review_packet(view_md, *, web_url, ax, guidance, role="reviewer-ux", acceptance=False, changes=None) -> str:
     findings = _frame("UX findings", UX_FINDINGS_WITH_KIND if acceptance else UX_FINDINGS)
     outside = _frame("Outside web", OUTSIDE_WEB)
     return "\n".join([
         "# Review UX evidence", "",
         f"Read `{view_md}` and open the labeled images with view_image from the directory named in the dossier.",
-        "Review every page the journeys visit, regardless of who owns the code. Report problems with a clear "
+        ("Review every page the journeys visit, regardless of who owns the code." if changes is None else
+         f"Review only what this use case added or changed; `{changes}` shows it. The rest of each page is out of scope: "
+         "it is the model the new parts must match.") + " Report problems with a clear "
         "effect on users, including unclear draft, error and empty-list states. Also report targeted improvements "
         "that make the UI look and read better, such as spacing, alignment, visual hierarchy, contrast, "
         "consistency between pages and the phone layout.",
+        "Images do not show everything, so review the web code as well: go through each element in scope and compare it "
+        "with how the app already builds the same kind of element. An element left without that look or those states is "
+        "a finding, even when no image makes it obvious. For one that no image shows, cite the step closest to it.",
         "Tie every finding to a concrete element, page and step so the agent can fix it or reject it with evidence. "
         + _DESIGN_LIMIT,
         f"You may view the live dev app at {web_url} through the chrome-devtools MCP server and load the "
@@ -96,12 +101,17 @@ def _ax_lines(ax):
             f"  HTML `{item['html']}`" for item in ax]
 
 
+def left_open_lines(rows):
+    ax = [row for row in rows if "rule" in row]
+    return [*_ax_lines(ax), *_finding_lines([row for row in rows if "rule" not in row])]
+
+
 def _finding_lines(findings):
     return [f"- {row['id']} {row['page']} {row['step']} {row['shot']}. "
             f"{row['problem']} Proposal: {row['proposal']}" for row in findings]
 
 
-def fix_packet(view_md, *, ax, findings, web_package, ac_web, web_url, checks, guidance, tests, acceptance=False) -> str:
+def fix_packet(view_md, *, ax, findings, web_package, ac_web, web_url, checks, guidance, journeys, acceptance=False) -> str:
     draft = answer_draft("ux")
     return "\n".join([
         "# Fix UX findings", "",
@@ -116,8 +126,10 @@ def fix_packet(view_md, *, ax, findings, web_package, ac_web, web_url, checks, g
         "or another page.",
         "Never change the texts and controls named by the AC web texts below.",
         # owner 2026-12-01: the agent that changes the UI also adapts the tests that pin its details (r4 SU epochs 4-5)
-        *(["The Harness runs the independent acceptance checks. The repository browser specs in tests/e2e are the "
-           f"only browser tests in your write scope. Run them with `{tests['e2e']}` and list changed files in the fixed row."]
+        # owner 2026-12-27: the Harness runs tests/e2e; specs that clean up by SQL always failed in this read-only session
+        *(["The Harness runs the independent acceptance checks and the repository browser specs in tests/e2e after your "
+           "turn. Those specs are the only browser tests in your write scope; do not run them, because this session can "
+           "only read the database. List changed files in the fixed row."]
           if acceptance else [
         "The QA journeys (tests/qa/sc-<n>.qa.ts) and the repository's browser specs (tests/e2e) check this UI. When "
         "your change moves a detail they assert that the AC does not require (exact text, role, selector, one of "
@@ -125,9 +137,12 @@ def fix_packet(view_md, *, ax, findings, web_package, ac_web, web_url, checks, g
         "In a journey, change only web steps: keep every qaStep with its AC refs, layer and title, in the same order. "
         "The Harness compares each journey's step list before and after your change and rejects any other change. "
         "Never edit api or data steps, imports, or tests/qa files other than sc-<n>.qa.ts.",
-        "Before you answer, run the journeys and browser specs that cover the pages you changed against the live app "
-        f"of this session: `{tests['journeys']}` and `{tests['e2e']}`. List every changed test file in the fixed row "
-        "of the finding it belongs to."]),
+        "Before you answer, run the journeys that cover the pages you changed against the live app of this session: "
+        f"`{journeys}`. They also measure every web step at both sizes, as the Harness does after your turn, and leave "
+        "its images in test-results/hoc-qa. An output line that starts with AX is a problem to fix, also when your own "
+        "change caused it. The Harness runs the browser specs in tests/e2e after your turn; do not run them, because "
+        "this session can only read the database. List every changed test file in the fixed row of the finding it "
+        "belongs to."]),
         "In every test you touch, adjust only expectations tied to the changed UI and preserve the strength of every "
         "check.",
         "", "### Web acceptance criteria",
@@ -161,7 +176,8 @@ def recheck_packet(pairs_md, *, fixes, findings, ax_before, ax_after, diff_stat,
     return "\n".join([
         f"## Recheck: round {round_number} at H {head}", "",
         "Your earlier table does not carry over. Re-read the current evidence and judge each UX-n of this round.",
-        f"Read `{pairs_md}` and open the labeled before/after images at both sizes with view_image.",
+        f"Read `{pairs_md}` and open the labeled before/after images at both sizes with view_image. Read the changed web "
+        "code as well: images do not show everything.",
         "For a fixed row, use resolved, not_resolved or regressed. For a rejected row, use rejection_accepted "
         "or rejection_refused. Return each UX-n once. Give evidence for every verdict except resolved.",
         f"Add a UX findings table only for problems this fix introduced. Continue numbering at UX-{next_id} and "

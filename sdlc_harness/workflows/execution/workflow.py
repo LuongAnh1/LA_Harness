@@ -210,7 +210,7 @@ class HocExecutionWorkflow:
 
     def can_rerun_ux(self, state, record=None):
         if (state.get("current_phase") != _PHASE or state.get("hoc_restart") or state.get("hoc_qa_rerun")
-                or (state.get("hoc_execution") or {}).get("config", {}).get("mode") != "b"):
+                or not state.get("hoc_execution")):
             return False
         if state.get("hoc_ux_rerun"):
             return True
@@ -243,7 +243,7 @@ class HocExecutionWorkflow:
             execution = run / "hoc_execution"
             record = self._flow_record(run_id)
             if not self.can_rerun_ux(state, record):
-                raise HarnessError("ux_rerun_unavailable", "UX rerun needs a mode B run with passing SQ and a "
+                raise HarnessError("ux_rerun_unavailable", "UX rerun needs a run with passing SQ and a "
                                    "final checkpoint or an interrupted SU.", run_id=run_id)
             h = worktrees.root(None)
             if _uses_sa(state):
@@ -758,6 +758,7 @@ class HocExecutionWorkflow:
             plan_report=data["plan_graph_report"], integration_facts=_integration_facts(policy.stage_ids, plan),
             qa_enabled=config.get("qa_enabled", False) or execution.get("qa_rerun", False),
             ux_enabled=config.get("ux_enabled", False) or execution.get("ux_rerun", False),
+            ux_light=(state.get("run_setup") or {}).get("route") == "final_review",
             test_first=config.get("test_first", False),
             acceptance_target=(state.get("acceptance_lane_config") or {}).get("target"),
             acceptance_browser=partial(acceptance_browser, store=self.store, run_id=run_id) if _uses_sa(state) else None,

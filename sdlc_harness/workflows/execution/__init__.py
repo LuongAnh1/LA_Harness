@@ -6,7 +6,7 @@ ghép các mixin và chọn công đoạn kế tiếp dựa trên journal và m�
     S0–S2 `base.py` → checkpoint base nếu bật → S3 `wave.py`
         → S4 `integration.py` → S5 `final_review.py`
         → SA ở `../acceptance/stage.py` hoặc SQ ở `qa/stage.py` theo cấu hình
-        → SU ở `ux/stage.py` nếu bật UX ở mode B → S6 `checkpoint.py` → owner duyệt
+        → SU ở `ux/stage.py` nếu bật UX → S6 `checkpoint.py` → owner duyệt
 
 `engine/` chứa kiểu dùng chung, journal, bộ gọi agent, khóa test và dịch vụ trình duyệt.
 `engine/agent_state.py` dựng tiến độ từng agent. `engine/merge_queue.py` ghép commit

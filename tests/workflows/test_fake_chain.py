@@ -215,6 +215,8 @@ def test_public_hoc_fake_chain(chain):
         ("choose-run-setup", {"choice": "default", "route": "full", "chosen_by": "owner"}, "run_setup_choice_invalid"),
         ("choose-run-setup", {"choice": "custom", "chosen_by": "owner"}, "run_setup_choice_invalid"),
         ("choose-run-setup", {"choice": "custom", "route": "one_turn", "chosen_by": "owner"}, "run_setup_not_supported"),
+        ("choose-run-setup", {"choice": "custom", "route": "final_review", "values": {"ux": "true"}, "chosen_by": "owner"},
+         "hoc_ux_tools_missing"),
     ]:
         with pytest.raises(HarnessError) as refused:
             execute(name, **args)

@@ -30,7 +30,7 @@ from ..engine.e2e import integration_e2e_session
 from ..qa.control import control_server, seed_argv
 from ..qa.copies import _stop, _wait_up, pick_ports
 from ..qa.runtime import isolated_env, readonly_role
-from .dossier import CHROME_DEVTOOLS_MCP_VERSION, _tool_script, mcp_tools
+from .dossier import CHROME_DEVTOOLS_MCP_VERSION, _tool_script, axe_script, mcp_tools
 
 VITE_CONFIG = f"{QA_LOCAL}/vite.ux.config.ts"
 _WEB_COMMAND = f"npx --offline vite --config {VITE_CONFIG} --port {{port}} --strictPort --host 127.0.0.1"
@@ -151,7 +151,7 @@ def acceptance_browser(root: Path, *, store, run_id: str, web_url: str, api_url:
 def ux_session(root: Path, *, store, run_id: str, verification_policy, web_package: str):
     root = root.resolve()
     runtime_root = store.runtime_root.resolve()
-    tools = mcp_tools(runtime_root)
+    tools, axe = mcp_tools(runtime_root), axe_script(runtime_root)
     node_path = shutil.which("node")
     if not node_path:
         raise HarnessError("hoc_ux_tools_missing", "Node.js is required for the UX MCP session.", run_id=run_id)
@@ -172,13 +172,14 @@ def ux_session(root: Path, *, store, run_id: str, verification_policy, web_packa
                 tempfile.TemporaryDirectory(prefix="sdlc-ux-chrome-", ignore_cleanup_errors=True) as profile, \
                 ExitStack() as tests:
             web_url, api_url = env["SDLC_UX_WEB_URL"], env["SDLC_UX_API_URL"]
-            # What ux's own journey and browser-spec runs use (owner 2026-12-01): the QA read-only role, the reseed
-            # control and this session's origins, never the database admin credentials.
+            # What ux's own journey runs use (owner 2026-12-01): the QA read-only role, the reseed control and this
+            # session's origins, never the database admin credentials. They measure every web step as the Harness does.
             readonly = tests.enter_context(readonly_role(root, env["DATABASE_URL"]))
             control = tests.enter_context(control_server(root, env["DATABASE_URL"], env=env,
                                                          argv=seed_argv(verification_policy, run_id=run_id)))
             test_env = {**isolated_env(env), "DATABASE_URL": readonly, "SDLC_QA_DATABASE_URL": readonly,
-                        "SDLC_QA_API_URL": api_url, "SDLC_QA_WEB_URL": web_url, **control}
+                        "SDLC_QA_API_URL": api_url, "SDLC_QA_WEB_URL": web_url, **control,
+                        "SDLC_QA_UX": "1", "SDLC_QA_UX_PRINT": "1", "SDLC_QA_AXE_PATH": str(axe)}
             port, = pick_ports(run_id, 1)
             cdp_url = f"http://127.0.0.1:{port}"
             log_path = store.artifact_path(run_id, f"hoc_ux_chrome_{uuid4().hex}.log")

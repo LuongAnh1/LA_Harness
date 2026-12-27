@@ -886,6 +886,14 @@ def test_rerun_ux_on_approved_legacy_run_and_archive_previous_epochs(run, monkey
     assert "hoc_execution" not in state and not any(key.startswith("hoc_ux_") for key in state["latest_artifacts"])
 
 
+def test_rerun_ux_is_open_to_a_run_of_one_coding_agent(tmp_path):
+    workflow = wiring.HocExecutionWorkflow(load_settings(root=tmp_path))
+    state = {"run_id": RUN, "current_phase": "hoc_execution", "status": "hoc_execution_approved",
+             "hoc_execution": {"config": {"mode": "a", "ux_enabled": False}}}
+    assert workflow.can_rerun_ux(state, {"qa_done": True})
+    assert not workflow.can_rerun_ux(state, {}) and not workflow.can_rerun_ux({**state, "hoc_execution": None}, {"qa_done": True})
+
+
 def test_rerun_ux_cli_config_and_action_metadata(tmp_path):
     command = build_parser().parse_args(["rerun-ux", "--run-id", RUN, "--reason", "again", "--from-commit", "1a1d36a"])
     assert (command.run_id, command.reason, command.from_commit) == (RUN, "again", "1a1d36a")

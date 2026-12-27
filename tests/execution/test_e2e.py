@@ -169,8 +169,10 @@ def test_ux_session_requires_an_app_page_and_cleans_up_on_error(session, monkeyp
     seen["origins"] = {"web_url": web, "api_url": api}
     entry = store.runtime_root / "qa-tools/node_modules/chrome-devtools-mcp/mcp.js"
     register = store.runtime_root / "qa-tools/node_modules/react-devtools-cdt-mcp/dist/register.js"
+    axe = store.runtime_root / "qa-tools/node_modules/axe-core/axe.min.js"
     guidance = store.runtime_root / "qa-tools/node_modules/modern-web-guidance/skills/modern-web-guidance/modern-web.mjs"
     monkeypatch.setattr(ux_runtime, "mcp_tools", lambda _: {"entry": entry, "register": register, "guidance": guidance})
+    monkeypatch.setattr(ux_runtime, "axe_script", lambda _: axe)
     node, browser = tmp_path / "node.exe", tmp_path / "chromium.exe"
     browser.touch()
     for key in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
@@ -279,6 +281,7 @@ def test_ux_session_requires_an_app_page_and_cleans_up_on_error(session, monkeyp
             assert (tests["SDLC_QA_WEB_URL"], tests["SDLC_QA_API_URL"]) == (web, api)
             assert tests["SDLC_QA_CONTROL_URL"] == "http://127.0.0.1:9" and tests["SDLC_E2E_CONFIG"] == e2e.AGENT_CONFIG
             assert tests.get("POSTGRES_PASSWORD", "") == ""  # never the admin credentials
+            assert (tests["SDLC_QA_UX"], tests["SDLC_QA_UX_PRINT"], tests["SDLC_QA_AXE_PATH"]) == ("1", "1", str(axe))
             raise RuntimeError("turn interrupted")
 
     (argv, options), = launched

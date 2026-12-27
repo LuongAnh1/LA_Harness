@@ -100,6 +100,7 @@ class HocExecutionContext:
     qa_source_checker: Callable[[Path, list[str]], dict[str, list[dict[str, str]]]] = check_qa_sources
     qa_runner: Callable[..., tuple[dict, int]] = run_qa_evidence
     ux_enabled: bool = False
+    ux_light: bool = False
     ux_session: Callable[[Path], AbstractContextManager[dict]] | None = None
     ux_web_package: str | None = None
     test_first: bool = False

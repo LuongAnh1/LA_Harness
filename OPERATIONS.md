@@ -46,7 +46,7 @@ use case (fixture / Jira)
            S5    reviewer-final đọc toàn bộ diff -> F-n gửi về chủ unit sửa hoặc bác bỏ (mỗi F-n có test đỏ trước, xanh sau)
            SQ    QA theo SC: nhóm <= 3 SC, song song theo RAM đo được, reviewer-qa chấm từng SC/AC
            SA    thay SQ khi run bật luồng nghiệm thu: chạy bộ test nghiệm thu đã khóa trên code mới
-           SU    UX (chỉ mode b, tắt mặc định): evidence + axe -> reviewer-ux -> agent ux sửa web -> kiểm lại
+           SU    UX (tắt mặc định, kiểu review cuối dùng bản nhẹ): evidence + axe -> reviewer-ux -> agent ux sửa web -> kiểm lại
            S6    báo cáo + metrics -> checkpoint cuối (owner duyệt) -> hoc_execution_approved
 ```
 

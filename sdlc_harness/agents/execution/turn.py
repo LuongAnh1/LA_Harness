@@ -19,6 +19,7 @@ from .findings import finding_line, request_lines
 from .scope import is_protected_path, plan_tasks, task_lines, write_scope
 
 
+_FOLLOW_EXISTING = "Follow how the existing code already does the same kind of thing, including how it looks to a user."
 _INTENT_RULE = (
     "an intent states what must be proven, not a literal assert; "
     "if an intent contradicts the Requirement, follow the Requirement and say so in your answer"
@@ -344,6 +345,7 @@ def turn_packet(
         "The Harness rejects changes to product code, fixtures, helpers, and any other non-test file."
         if test_step else "The Harness commits your changes and runs the gate.", "",
         "Read the approved Requirement and `design.md` in `docs/sdlc-local/`.",
+        *([] if test_step else [_FOLLOW_EXISTING]),
     ]
     if role != "base":
         lines.append("The base commit is already in your branch.")

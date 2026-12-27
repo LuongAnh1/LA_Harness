@@ -42,7 +42,8 @@ _SETTINGS: dict[str, tuple[tuple[object, ...], str]] = {
     "base_review": (_SWITCH, "independent review of the shared base code"),
     "qa": (_SWITCH, "browser and API checks of every scenario"),
     "acceptance_lane": (_SWITCH, "acceptance tests written blind, in parallel with the design; they replace `qa`"),
-    "ux": (_SWITCH, "review of the finished user interface; only when several agents code"),
+    "ux": (_SWITCH, "after the scenario checks pass, look at the finished pages and polish them; true when the use case "
+                    "adds or changes something people see"),
 }
 
 
@@ -68,7 +69,7 @@ def run_values(state: Mapping[str, object], settings: Settings) -> dict[str, obj
         if "design_opencode_flow" in state or "acceptance_lane_config" in state:  # the lane was fixed when Design started
             settings = replace(settings, acceptance_lane=bool(state.get("acceptance_lane_config")))
         return default_setup(settings)
-    return {"acceptance_lane": False, "ux": False, **chosen}  # settings only the full route has
+    return {"acceptance_lane": False, "ux": False, **chosen}  # runs that chose before these settings existed
 
 
 def execution_mode(execution: object, schedule: Mapping[str, Mapping[str, object]]) -> str:
@@ -99,7 +100,7 @@ def presets(default: Mapping[str, object]) -> dict[str, dict[str, object]]:
         "final_review": {
             "requirement_reviews": 0, "questions_by": "owner", "design_reviews": 0, "stop_requirement": False,
             "stop_design": False, "stop_plan": False, "stop_base": False, "execution": "serial", "base_review": False,
-            "qa": True,
+            "qa": True, "ux": False,
         },
         "full": dict(default),
     }
@@ -202,7 +203,15 @@ def _change_issues(changes: object, preset: Mapping[str, object] | None, route: 
             issues.append(f"changes: {name} already has the value {json.dumps(value)} in the route {route}; drop the row.")
         if not _text(item.get("why")):
             issues.append(f"changes: {name} needs a why.")
+    if preset is not None and not issues and (conflict := _conflict({**preset, **{i["setting"]: i["value"] for i in changes}})):
+        issues.append(f"changes: {conflict}")
     return issues
+
+
+def _conflict(values: Mapping[str, object]) -> str:
+    if values.get("ux") and not (values.get("qa") or values.get("acceptance_lane")):
+        return "ux needs qa or acceptance_lane: the pages are polished only after they passed their checks."
+    return ""
 
 
 def setting_options() -> dict[str, list[object]]:
@@ -222,6 +231,8 @@ def owner_setup(route: str, written: Mapping[str, str], route_presets: Mapping[s
         if text not in options:
             raise ValueError(f"{name} must be one of {', '.join(options)}.")
         values[name] = options[text]
+    if conflict := _conflict(values):
+        raise ValueError(conflict)
     return {"route": route, "values": values}
 
 

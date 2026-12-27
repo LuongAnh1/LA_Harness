@@ -107,6 +107,23 @@ def test_create_uses_run_location_and_preserves_owner_checkout(workspace):
 
 
 @GIT
+def test_listing_worktrees_waits_for_one_that_is_being_added(workspace, monkeypatch):
+    """Git refuses to list while another thread adds a worktree (stopped a run in S0 on 2026-12-27)."""
+    worktrees = workspace[0]
+    manager, git, failures = worktrees.manager, worktrees.manager._git, iter([True, True])
+
+    def flaky(repo, *args, **kwargs):
+        if args[:2] == ("worktree", "list") and next(failures, False):
+            raise HarnessError("workspace_path_invalid", "failed to read commondir")
+        return git(repo, *args, **kwargs)
+
+    monkeypatch.setattr(manager, "_git", flaky)
+    assert worktrees.root(None).is_dir()
+    failures = iter([True] * 9)
+    with pytest.raises(HarnessError, match="commondir"):
+        worktrees.root(None)
+
+
 def test_merge_uses_run_union_attributes_without_touching_shared_attributes(workspace):
     worktrees, owner, h, base = workspace
     agent = worktrees.create(1, base_sha=base)

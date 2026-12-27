@@ -132,13 +132,32 @@ async function axeRun(page: Page) {
   }, ["wcag2a", "wcag2aa", "wcag21aa", "best-practice"]);
 }
 
+// The UX agent's own journey runs print what the Harness would measure after its turn (owner 2026-12-27), each element once.
+const printed = new Set<string>();
+function printAxe(where: string, { violations }: { violations: AxeViolation[] }) {
+  if (process.env.SDLC_QA_UX_PRINT !== "1") return;
+  for (const { id, impact, help, nodes } of violations) {
+    if (impact !== "serious" && impact !== "critical") continue;
+    for (const { target, failureSummary } of nodes) {
+      const element = target.flat().join(" ");
+      if (printed.has(id + element)) continue;
+      printed.add(id + element);
+      console.log("AX " + id + " at " + where + " on `" + element + "`: " + help + ". " + (failureSummary ?? "").replace(/\s+/g, " "));
+    }
+  }
+}
+
 async function uxShots(page: Page, info: TestInfo, number: number) {
   const prefix = "qa-" + number + "-";
+  const step = info.title + ", step " + number;
   const attach = (kind: string, value: unknown) =>
     info.attach(prefix + kind, { body: JSON.stringify(value), contentType: "application/json" });
   try {
     const desktop = page.viewportSize();
-    await attach("axe", await axeRun(page));
+    const wide = await axeRun(page);
+    await attach("axe", wide);
+    printAxe(step + " (desktop)", wide);
+    if (process.env.SDLC_QA_UX_PRINT === "1") await page.screenshot({ path: info.outputPath(prefix + "desktop.png"), fullPage: true });
     if (!desktop) throw new Error("Phone capture needs a restorable viewport");
     try {
       await page.setViewportSize({ width: 390, height: 844 });
@@ -147,13 +166,16 @@ async function uxShots(page: Page, info: TestInfo, number: number) {
       await page.screenshot({ path, fullPage: true });
       await info.attach(prefix + "screenshot-phone", { path, contentType: "image/png" });
       await info.attach(prefix + "aria-phone", { body: await page.locator("body").ariaSnapshot(), contentType: "text/plain" });
-      await attach("axe-phone", await axeRun(page));
+      const narrow = await axeRun(page);
+      await attach("axe-phone", narrow);
+      printAxe(step + " (phone)", narrow);
     } finally {
       await page.setViewportSize(desktop);
       await settleViewport(page);
     }
   } catch (error) {
     await attach("ux-error", String(error));
+    if (process.env.SDLC_QA_UX_PRINT === "1") console.log("AX could not measure " + step + ": " + String(error));
   }
 }
 

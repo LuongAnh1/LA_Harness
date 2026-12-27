@@ -35,7 +35,7 @@ export const routeLabel = route => routes[route] ?? route;
 const settings = { requirement_reviews: "Số vòng đánh giá yêu cầu", questions_by: "Ai trả lời câu hỏi", design_reviews: "Số vòng đánh giá thiết kế",
   stop_requirement: "Dừng để duyệt yêu cầu", stop_design: "Dừng để duyệt thiết kế", stop_plan: "Dừng để duyệt kế hoạch",
   stop_base: "Dừng để duyệt phần nền", execution: "Cách viết mã", base_review: "Đánh giá phần nền", qa: "Kiểm thử theo tiêu chí",
-  acceptance_lane: "Nghiệm thu độc lập (thay kiểm thử theo tiêu chí)", ux: "Xem lại giao diện (chỉ khi viết mã song song)" };
+  acceptance_lane: "Nghiệm thu độc lập (thay kiểm thử theo tiêu chí)", ux: "Xem và sửa giao diện sau khi kiểm thử đạt" };
 export const settingLabel = name => settings[name] ?? name;
 const settingHints = { execution: "Để Harness chọn: nhiều agent viết song song khi nhanh hơn ít nhất 25%, không thì một agent viết lần lượt." };
 export const settingHint = name => settingHints[name] ?? "";
@@ -113,6 +113,9 @@ const steps = {
   finding_recheck: ["đang xem lại các lỗi đã sửa", "Xem lại các lỗi đã sửa"],
   qa: ["đang viết và chạy test kịch bản", "Viết xong test kịch bản"],
   qa_review: ["đang chấm bằng chứng kiểm thử", "Chấm bằng chứng kiểm thử"],
+  ux_review: ["đang xem giao diện các trang", "Xem giao diện các trang"],
+  ux_fix: ["đang sửa giao diện", "Sửa xong giao diện"],
+  ux_recheck: ["đang xem lại giao diện sau khi sửa", "Xem lại giao diện sau khi sửa"],
 };
 const parts = { 1: ["đang viết test cho API", "Viết xong test cho API"], 2: ["đang viết test cho giao diện", "Viết xong test cho giao diện"] };
 const causes = { scope_rejected: "các file bị từ chối", own_gate_failed: "lỗi Harness kiểm ra", integration_gate_failed: "lỗi khi gộp mã",
@@ -128,13 +131,15 @@ export function outcome(turn) {
   if (turn.step === "reviewer-scope") return turn.rejected ? `từ chối ${turn.rejected} trên ${turn.total} file`
     : [turn.total && `đồng ý ${turn.total} file`, turn.tests && `đồng ý sửa ${turn.tests} test đã khóa`].filter(Boolean).join(", ");
   if (turn.step === "reviewer-final" && turn.found != null) return turn.found ? `nêu ${turn.found} lỗi` : "không nêu lỗi nào";
+  if (turn.step === "ux_review" && turn.found != null) return turn.found ? `nêu ${turn.found} góp ý` : "không có góp ý nào";
+  if (turn.step === "ux_recheck" && turn.total) return `${turn.passed}/${turn.total} góp ý đã ổn`;
   if (turn.step === "finding_recheck" && turn.total) return `${turn.passed}/${turn.total} lỗi đã ổn`;
   if (turn.step === "qa" && turn.total) return turn.result === "rejected" ? "chưa nhận, có chỗ sai quy định" : `tự báo đạt ${turn.passed}/${turn.total} kịch bản`;
   if (turn.step === "qa_review" && turn.total) return `${turn.passed}/${turn.total} kịch bản đạt`;
   return "";
 }
 export const wentWrong = turn => turn.cut_off || turn.rejected > 0 || turn.found > 0 || turn.result === "rejected"
-  || (["finding_recheck", "qa", "qa_review"].includes(turn.step) && turn.passed < turn.total);
+  || (["finding_recheck", "ux_recheck", "qa", "qa_review"].includes(turn.step) && turn.passed < turn.total);
 
 const failures = { typecheck: "lỗi kiểu dữ liệu", unit: "test đơn vị hỏng", frontend_build: "không build được web",
   migrate_and_seed: "không dựng được database", service_health: "API hoặc web không chạy lên", runtime_probe: "API hoặc web không trả lời đúng",
@@ -154,6 +159,9 @@ export function checkText(event) {
       : event.test === "coverage" ? [`Test bổ sung cho ${event.finding}: ${ok ? "đạt" : "hỏng"}`, ok]
         : [`Chạy lại test của lỗi ${event.finding}: ${ok ? "đạt, lỗi đã sửa" : "vẫn hỏng"}`, ok],
     qa_groups: () => [`Chia ${event.scenarios} kịch bản thành ${event.groups} nhóm`, true],
+    ux_run: () => [`Chạy test kịch bản và chụp các trang ${event.tag === "before" ? "trước" : "sau"} khi sửa giao diện: ${ok ? "đạt" : "có test hỏng"}`, ok],
+    ux_measure: () => event.found ? [`Công cụ đo thấy ${event.found} lỗi về độ dễ đọc, dễ dùng; giao agent giao diện sửa`, false]
+      : [event.found === 0 ? "Công cụ đo không thấy lỗi về độ dễ đọc, dễ dùng" : "Công cụ đo độ dễ đọc, dễ dùng của các trang", true],
     qa_run: () => [`Chạy lại toàn bộ test kịch bản: ${ok ? "đạt" : "có test hỏng"}`, ok],
   }[event.check]?.() ?? [event.check, ok];
 }
@@ -164,7 +172,8 @@ export function harnessDoing(last) {
   const { event, stage } = last ?? {};
   if (event === "PipelineFinished" && last.result === "failed" && last.browser_only && last.attempt === 1)
     return "Harness đang kiểm lại toàn bộ lần 2, vì lần 1 có test giao diện hỏng và cần biết có phải lỗi chập chờn không";
-  if (event === "StageStarted") return { S3: "Harness đang chuẩn bị thư mục cho agent viết mã", SQ: "Harness đang chuẩn bị môi trường kiểm thử" }[stage]
+  if (event === "StageStarted") return { S3: "Harness đang chuẩn bị thư mục cho agent viết mã", SQ: "Harness đang chuẩn bị môi trường kiểm thử",
+    SU: "Harness đang chạy lại test kịch bản và chụp các trang để xem giao diện" }[stage]
     ?? (stage === "S6" ? "Harness đang viết báo cáo" : "Harness đang chuẩn bị công đoạn này");
   if (event === "StageFinished") return "Harness đang chuyển sang công đoạn tiếp theo";
   if (event === "MergeStarted") return "Harness đang gộp mã và kiểm lại";
@@ -173,6 +182,8 @@ export function harnessDoing(last) {
     if (["QaTurnChecked", "QaBrowserQueue", "QaResources"].includes(event)) return "Harness đang chạy lại toàn bộ test kịch bản để lấy bằng chứng";
     if (event === "QaEvidenceRun") return "Harness đang chuẩn bị bằng chứng cho reviewer";
   }
+  if (stage === "SU" && event === "UxCommit") return "Harness đang chạy lại test kịch bản và chụp các trang sau khi sửa giao diện";
+  if (stage === "SU" && event === "UxEvidenceRun" && last.tag === "after") return last.result === "passed" ? whole : "Harness đang chuyển lỗi cho agent giao diện sửa";
   if (event === "TurnMeasured") return "Harness đang kiểm kết quả agent vừa làm";
   if (stage === "S5" && event === "MergeFinished") return "Harness đang chạy test của các lỗi reviewer nêu";
   if ((stage === "S4" && event === "MergeFinished") || (stage === "S5" && ["FindingDisposition", "FinalReview"].includes(event))) return whole;

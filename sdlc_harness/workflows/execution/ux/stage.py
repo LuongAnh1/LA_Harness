@@ -6,7 +6,8 @@ bằng chứng theo trang để reviewer so sánh trước và sau khi sửa.
     _ux → _ux_dossier → _ux_review
         → _ux_after → _ux_recheck → _ux_finish
 
-SU chỉ chạy khi bật UX ở mode B. Vòng sửa bổ sung được tính vào ngân sách UX. Kết quả
+SU chỉ chạy khi bật UX. Vòng sửa bổ sung được tính vào ngân sách UX. Kiểu chạy review cuối dùng
+bản nhẹ: chỉ xem phần use case này đổi, sửa tối đa hai vòng, góp ý còn lại ghi cho owner. Kết quả
 kiểm lại và bằng chứng của các vòng nằm trong báo cáo cuối."""
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from ....agents.execution.qa import QA_CONFIG, QA_LOCAL, spec_for
 from ....agents.execution.ux import (
     check_ux_files,
     fix_packet,
+    left_open_lines,
     parse_ux_fixes,
     parse_ux_recheck,
     parse_ux_review,
@@ -35,13 +37,15 @@ from ....core.errors import HarnessError
 from ...acceptance.lane import lane_root
 from ...acceptance.runtime import cleanup_staged_sources
 from ...acceptance import stage as acceptance
-from ..engine.e2e import AGENT_CONFIG, e2e_command
+from ..engine.e2e import e2e_command
 from ..ux.report import evidence_html
 from ..qa import evidence as hoc_qa
 from . import dossier as hoc_ux
 from ..qa.runtime import OUTPUT as QA_OUTPUT
 from ..qa.runtime import staged_qa_files
 from ..engine.shared import _FIX_BUDGET, _Stopped, _UX_BUDGET, _UX_BUDGET_EXHAUSTED
+
+_LIGHT_ROUNDS = 2  # the fixes, and one repair after the reviewer looked at them
 
 
 class _UxStage:
@@ -141,7 +145,7 @@ class _UxStage:
         view = hoc_ux.ux_view(dossier, source_root=self.ctx.store.repo_root, h=self.h, name=step)
         path = self.dir / "ux" / step / "dossier.json"
         self.ctx.store._write_json(path, dossier)
-        self._ux_event("UxDossier", step=step, view=view, ref=self.ctx.store.relative(path))
+        self._ux_event("UxDossier", step=step, view=view, ref=self.ctx.store.relative(path), ax=len(ax))
         return view, dossier
 
     def _ux_check(self, facts):
@@ -151,7 +155,7 @@ class _UxStage:
         log = self.ctx.store.artifact_path(self.ctx.run_id, f"codex_{role}_{uuid4().hex}_mcp.log")
         return session["mcp"](role, log)
 
-    def _ux_review(self, step, view, dossier, head):
+    def _ux_review(self, step, view, dossier, head, web_package):
         previous = self._ux_step("UxReview", step)
         if previous:
             return previous
@@ -163,7 +167,9 @@ class _UxStage:
         role = "reviewer-ux"
         with staged_qa_files(self.h, tool_only=True), self.ctx.ux_session(self.h) as session:
             packet = review_packet(view, web_url=session["web_url"], ax=dossier["ax"],
-                                              guidance=session["guidance"], acceptance=self._uses_sa)
+                                              guidance=session["guidance"], acceptance=self._uses_sa,
+                                              changes=f"git diff {self.record['approval_commit']} HEAD -- {web_package or '.'}"
+                                              if self.ctx.ux_light else None)
             reply, (findings, outside) = self._formatted(
                 self.actors["integration"], role, self.h, "ux_review", packet,
                 lambda answer: parse_ux_review(answer, pages=facts["pages"], steps_by_page=facts["steps"],
@@ -252,7 +258,7 @@ class _UxStage:
                     view, ax=ax, findings=findings, web_package=web_package, ac_web=ac_web, web_url=session["web_url"],
                     checks=[shell_join(self.commands[stage]) for stage in ("typecheck", "unit")],
                     guidance=session["guidance"],
-                    tests={"journeys": e2e_command(QA_CONFIG), "e2e": e2e_command(AGENT_CONFIG)},
+                    journeys=e2e_command(QA_CONFIG),
                     acceptance=self._uses_sa,
                 )
                 if locks:
@@ -417,7 +423,7 @@ class _UxStage:
         return self._ux_event("UxRecheck", step=step, head=head, pairs=pairs, verdicts=verdicts, steps=steps,
                               new_findings=new, test_changes=tests, session_id=reply.session_id)
 
-    def _ux_finish(self, prefix, head, ax_before, ax_after, findings, outside, comparisons, *, behavior=(), suite=None):
+    def _ux_finish(self, prefix, head, ax_before, ax_after, findings, outside, comparisons, *, left_open=(), behavior=(), suite=None):
         if git._clean_head(self.h) != head:
             raise _Stopped("H changed before the SU evidence could be finalized")
         pipeline = self._actor_events(self.actors["integration"], "PipelineFinished")[-1]
@@ -438,7 +444,8 @@ class _UxStage:
                   "flaky_reruns": [{key: row[key] for key in ("step", "specs", "first_ref", "rerun_ref", "status")}
                                    for row in self._ux_events("UxFlakyRerun")],
                   "evidence": [{key: row[key] for key in ("step", "head", "tag", "status", "ref")}
-                               for row in self._ux_events("UxEvidenceRun")]}
+                               for row in self._ux_events("UxEvidenceRun")],
+                  **({"left_open": left_open} if left_open else {})}
         owner_notes = []
         if self._uses_sa:
             event, final = suite
@@ -457,6 +464,7 @@ class _UxStage:
             "# SU UX evidence", "", f"{'Acceptance' if self._uses_sa else 'SQ'} head `{result[grading_key]}`", f"SU head `{head}`", "",
             f"AX findings before SU {len(ax_before)} and after SU {len(ax_after)}.",
             f"Reviewer findings {len(findings)}. Outside-web findings {len(outside)}.",
+            *(["", "## Left open after the last repair", "", *left_open_lines(left_open)] if left_open else []),
             *owner_notes,
             *(f"Flaky journey rerun at {row['step']}: {', '.join(row['specs'])} ({row['status']} on rerun)."
               for row in result["flaky_reruns"]), "",
@@ -500,7 +508,7 @@ class _UxStage:
         if before["status"] != "passed" or before["issues"]:
             raise _Stopped(f"SU before evidence is inconclusive at {start}: {before['issues']}")
         view, initial = self._ux_dossier(f"{prefix}-before", before, scope, ac_web)
-        review = self._ux_review(f"{prefix}-review", view, initial, before["head"])
+        review = self._ux_review(f"{prefix}-review", view, initial, before["head"], web_package)
         behavior = [row for row in review["findings"] if row.get("kind") == "behavior"]
         findings = [row for row in review["findings"] if row.get("kind") != "behavior"]
         all_findings = findings.copy()
@@ -540,5 +548,9 @@ class _UxStage:
             feedback = {"verdicts": remaining, "test_changes": weakened}
             before_run, before = after_run, after
             number += 1
+            if (self.ctx.ux_light and number > _LIGHT_ROUNDS and not weakened
+                    and not any(row["verdict"] == "regressed" for row in remaining)):
+                break  # every check passes: what is left is for the owner to judge, not a reason to stop the run
         self._ux_finish(prefix, before["head"], ax_before, ax_after, all_findings, review["outside_web"], comparisons,
+                        left_open=[*ax, *findings],
                         **({"behavior": behavior, "suite": (before_run, before)} if self._uses_sa else {}))

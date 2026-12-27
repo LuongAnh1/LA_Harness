@@ -19,6 +19,7 @@ from ...workers.phase import require_phase_worker_pin
 from ...core.config import Settings
 from ...core.errors import HarnessError
 from ...storage.runtime import utc_now_iso
+from ..execution.ux.dossier import require_tools
 from ..run_intake import ALLOWED_REQUIREMENT_DRAFTING_ACTIONS, RunIntake
 from ...agents.requirement.answers import resolve_clarification_answer
 from ...agents.requirement.run_setup import ROUTES, default_setup, owner_setup, presets, run_values
@@ -160,6 +161,8 @@ class HocRequirementWorkflow(RunIntake):
             raise HarnessError(
                 "run_setup_not_supported", f"The {setup['route']} route cannot run yet; choose another one.", run_id=run_id,
             )
+        if setup["values"].get("ux"):
+            require_tools(self.store.runtime_root)
         now = utc_now_iso()
         state.update(
             {

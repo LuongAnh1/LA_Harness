@@ -806,22 +806,28 @@ test("the story of the execution says what each turn came to and what Harness fo
     turn("reviewer-scope-base", "reviewer-scope", { rejected: 1, total: 7 }), turn("reviewer-scope-agent-1", "reviewer-scope", { tests: 1 }),
     turn("integration", "integration", { part: 2 }), turn("reviewer-final", "reviewer-final", { found: 2 }),
     turn("qa-g3", "qa", { passed: 3, total: 3, result: "accepted" }), turn("reviewer-qa-g3", "qa_review", { passed: 2, total: 3 }),
+    turn("reviewer-ux", "ux_review", { found: 3 }), turn("reviewer-ux", "ux_recheck", { passed: 3, total: 3 }),
     turn("agent-1", "group", { cut_off: true }), turn("new-role", "new-step"),
   ].map(said), [
     ["Agent phần nền", "Sửa xong lỗi Harness kiểm ra lần 2", "ok"],
     ["Agent xét phạm vi", "Xét file sửa thêm: từ chối 1 trên 7 file", "warn"], ["Agent xét phạm vi", "Xét file sửa thêm: đồng ý sửa 1 test đã khóa", "ok"],
     ["Agent tích hợp", "Viết xong test cho giao diện", "ok"], ["Reviewer cuối", "Đánh giá toàn bộ thay đổi: nêu 2 lỗi", "warn"],
     ["Agent kiểm thử nhóm 3", "Viết xong test kịch bản: tự báo đạt 3/3 kịch bản", "ok"], ["Reviewer kiểm thử nhóm 3", "Chấm bằng chứng kiểm thử: 2/3 kịch bản đạt", "warn"],
+    ["Reviewer giao diện", "Xem giao diện các trang: nêu 3 góp ý", "warn"], ["Reviewer giao diện", "Xem lại giao diện sau khi sửa: 3/3 góp ý đã ổn", "ok"],
     ["Agent 1", "Viết xong mã nguồn: bị ngắt giữa chừng", "warn"], ["Agent new-role", "Xong một lượt", "ok"],
   ]);
   assert.deepEqual([
     check("turn", { agent: "base", result: "own_gate_failed", failed_stage: "typecheck" }), check("pipeline", { result: "failed", failed_stage: "browser_e2e", attempt: 1 }),
     check("pipeline", { result: "passed", attempt: 2 }), check("finding", { finding: "F-1", test: "red", result: "failed" }), check("finding", { finding: "F-1", test: "green", result: "failed" }),
-    check("extra_files", { agent: "base", files: 6, result: "passed" }), check("qa_groups", { scenarios: 10, groups: 4 }), check("new_check", { result: "failed" }),
+    check("extra_files", { agent: "base", files: 6, result: "passed" }), check("qa_groups", { scenarios: 10, groups: 4 }), check("ux_run", { tag: "after", result: "failed" }),
+    check("ux_measure", { found: 2 }), check("ux_measure", { found: 0 }), check("new_check", { result: "failed" }),
   ].map(said), [
     ["Harness", "Kiểm kết quả của Agent phần nền: lỗi kiểu dữ liệu", "warn"], ["Harness", "Kiểm toàn bộ: test giao diện hỏng", "warn"],
     ["Harness", "Kiểm toàn bộ lần 2: đạt", "ok"], ["Harness", "Test đã tái hiện được lỗi F-1", "ok"], ["Harness", "Chạy lại test của lỗi F-1: vẫn hỏng", "warn"],
-    ["Harness", "Ghi lại 6 file Agent phần nền sửa thêm, reviewer cuối sẽ xét", "ok"], ["Harness", "Chia 10 kịch bản thành 4 nhóm", "ok"], ["Harness", "new_check", "warn"],
+    ["Harness", "Ghi lại 6 file Agent phần nền sửa thêm, reviewer cuối sẽ xét", "ok"], ["Harness", "Chia 10 kịch bản thành 4 nhóm", "ok"],
+    ["Harness", "Chạy test kịch bản và chụp các trang sau khi sửa giao diện: có test hỏng", "warn"],
+    ["Harness", "Công cụ đo thấy 2 lỗi về độ dễ đọc, dễ dùng; giao agent giao diện sửa", "warn"], ["Harness", "Công cụ đo không thấy lỗi về độ dễ đọc, dễ dùng", "ok"],
+    ["Harness", "new_check", "warn"],
   ]);
   const at = "2026-01-01T00:00:00Z", phases = Object.fromEntries(["requirement", "design", "plan", "execution"].map(p => [p, { artifacts: [] }]));
   const story = [{ type: "workflow_created", at, phase: "requirement" }, { type: "turn", at, phase: "plan", role: "phase-planner", step: "plan" },
@@ -844,6 +850,8 @@ test("the card names what the agents or Harness do in the execution, and why a c
   assert.match(idle({ event: "QaReview", stage: "SQ" }), /kiểm toàn bộ/);
   assert.match(idle({ event: "QaTurnChecked", stage: "SQ" }), /chạy lại toàn bộ test kịch bản/);
   assert.match(idle({ event: "MergeFinished", stage: "S5" }), /test của các lỗi reviewer nêu/);
+  assert.match(idle({ event: "UxEvidenceRun", stage: "SU", tag: "after", result: "passed" }), /kiểm toàn bộ/);
+  assert.match(idle({ event: "UxCommit", stage: "SU" }), /chụp các trang sau khi sửa giao diện/);
   assert.equal(idle(null), "Harness đang kiểm tra và chuẩn bị bước tiếp theo");
 });
 

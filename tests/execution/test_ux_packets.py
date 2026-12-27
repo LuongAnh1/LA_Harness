@@ -243,6 +243,7 @@ def test_packets_carry_web_evidence_and_self_check_instructions():
     guidance = PurePosixPath("D:/tools/qa-tools/node_modules/modern-web-guidance/skills/modern-web-guidance/modern-web.mjs")
     cli = f'node "{guidance}"'
     packet = review_packet(view, web_url=url, ax=[AX], guidance=guidance)
+    assert "review the web code as well: go through each element in scope" in packet
     assert f'`{cli} search "<query>"`' in packet and f'`{cli} retrieve "<id>"`' in packet
     for phrase in (view, url, "view_image", "qa-author-<uuid>", "sc1-draft-tag-<uuid>", "'Web draft'",
                    "from its markers, its aria and the step title", "ui-ux-pro-max", "AX-1", "Do not repeat them as UX-n",
@@ -259,18 +260,17 @@ def test_packets_carry_web_evidence_and_self_check_instructions():
     packet = fix_packet(view, ax=[AX], findings=findings, web_package="apps/web",
                            ac_web={"SC-1": {"AC-1": "Save draft button"}}, web_url=url,
                            checks=["npm run typecheck", "npm run test:unit"], guidance=guidance,
-                           tests={"journeys": "npx.cmd playwright test <spec files> --config qa.config.ts",
-                                  "e2e": "npx.cmd playwright test <spec files> --config e2e.config.ts"})
+                           journeys="npx.cmd playwright test <spec files> --config qa.config.ts")
     assert f'`{cli} search "<query>"`' in packet and "where the skill says npx" in packet
     for phrase in (view, url, "AX-1 serious listitem", ".errors > li", "desktop, phone", "SC-1-T1-S1", "Use a list",
                    AX["html"], "UX-1", FINDING[-1], "For an AX-n or UX-n", "any file of the web package",
                    "including its unit tests", "Never redesign a page", "Save draft button",
                    "react_*", "lighthouse_audit", "ui-ux-pro-max", "npm run typecheck",
                    "npm run test:unit", "--ux-fixes", "## UX fixes",
-                   # owner 2026-12-01: ux adapts the journeys and browser specs, web steps only, and runs them
+                   # owner 2026-12-01: ux adapts the journeys and browser specs, web steps only, and runs the journeys
                    "tests/qa/sc-<n>.qa.ts", "tests/e2e", "the AC does not require", "Keep every AC assertion",
                    "change only web steps", "same order", "compares each journey's step list", "api or data steps",
-                   "--config qa.config.ts`", "--config e2e.config.ts`", "fixed row of the finding it belongs to"):
+                   "--config qa.config.ts`", "starts with AX is a problem to fix", "The Harness runs the browser specs", "fixed row of the finding it belongs to"):
         assert phrase in packet
     assert "Never edit tests/qa" not in packet
 
@@ -281,6 +281,7 @@ def test_packets_carry_web_evidence_and_self_check_instructions():
     assert "## Test changes" not in recheck_packet(pairs, **args)
     test_diff = '-expect(error).toHaveText("title title is already taken")\n+expect(error).toHaveText("title is already taken")'
     packet = recheck_packet(pairs, test_diffs={WEB_TEST: test_diff}, **args)
+    assert "Read the changed web code as well" in packet
     assert packet.startswith("## Recheck: round 2 at H ab12cd34\n")
     example = packet.split("\n@'\n", 1)[1].split("\n'@ |", 1)[0]
     assert "## UX recheck" in example and "## UX findings" in example

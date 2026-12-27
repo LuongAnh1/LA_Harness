@@ -4,7 +4,9 @@ from datetime import datetime
 
 # Turns of reviewers and testers have no TurnStarted row: the role says what they do.
 _ROLE_STEPS = (("reviewer-scope", "reviewer-scope"), ("reviewer-qa", "qa_review"), ("reviewer-base", "reviewer-base"),
-               ("reviewer-final", "reviewer-final"), ("qa-", "qa"))
+               ("reviewer-final", "reviewer-final"), ("qa-", "qa"),
+               ("reviewer-ux", "ux_review"), ("ux", "ux_fix"))
+_RECHECKS = {"reviewer-final": "finding_recheck", "ux_review": "ux_recheck"}
 _TIMES = ("started_at", "ended_at", "received_at", "finished_at", "merged_at")
 
 
@@ -23,7 +25,7 @@ def execution_story(rows):
 
     turns, checks, stages, orders = [], [], [], {}
     latest, numbers, testers, scenarios = {}, {}, {}, set()
-    stage = at = last = groups = None
+    stage = at = last = groups = measured = None
 
     def outcome(role, **fields):
         latest.get(role, {}).update(fields)
@@ -94,8 +96,22 @@ def execution_story(rows):
         elif kind == "QaReview":
             bad = {verdict["sc"] for verdict in row["verdicts"] if verdict["verdict"] != "satisfied"}
             outcome("reviewer-" + testers.get(row["group"][0], "qa"), total=len(row["group"]), passed=len(row["group"]) - len(bad))
+        elif kind == "UxEvidenceRun":
+            check("ux_run", result=row["status"], tag=row.get("tag"))
+        elif kind == "UxDossier":
+            measured = check("ux_measure", found=row.get("ax"))
+        elif kind == "UxFixAnswer" and measured and measured["found"] is None:  # Runs before the count was in the journal.
+            measured["found"] = sum(item["id"].startswith("AX-") for item in row["rows"])
+        elif kind == "UxReview":
+            outcome("reviewer-ux", found=len(row["findings"]))
+        elif kind == "UxRecheck":
+            good = sum(verdict["verdict"] in ("resolved", "rejection_accepted") for verdict in row["verdicts"])
+            outcome("reviewer-ux", total=len(row["verdicts"]), passed=good)
+        elif kind == "UxTurnChecked":
+            check("turn", agent="ux", step="ux_fix", result="queued" if row["status"] == "accepted" else "failed",
+                  failed_stage=next((issue.get("stage") for issue in row.get("issues") or [] if isinstance(issue, dict)), None))
         last = {"event": kind, "stage": stage, "result": row.get("result") or row.get("status"), "attempt": row.get("attempt"),
-                "browser_only": bool(row.get("browser_only_failure"))}
+                "tag": row.get("tag"), "browser_only": bool(row.get("browser_only_failure"))}
     return {"turns": turns, "checks": checks, "stages": stages, "orders": orders, "last": last}
 
 
@@ -104,5 +120,6 @@ def running(story, role):
     if order := story["orders"].get(role):
         return order
     step = next((step for prefix, step in _ROLE_STEPS if role.startswith(prefix)), None)
-    reviewed = step == "reviewer-final" and any(turn["role"] == role and "found" in turn for turn in story["turns"])
-    return {"step": "finding_recheck" if reviewed else step}
+    if step in _RECHECKS and any(turn["role"] == role and "found" in turn for turn in story["turns"]):
+        step = _RECHECKS[step]
+    return {"step": step}

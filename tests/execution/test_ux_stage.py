@@ -594,9 +594,34 @@ def test_resume_adopts_a_checked_commit_created_before_its_journal_row(make_su, 
     assert len(rows(rig, "UxCommit")) == 1 and len(commits(rig)) == 1 and rig.state.gates == 1
 
 
-@pytest.mark.parametrize(("enabled", "mode"), [(False, "b"), (True, "a")])
-def test_su_is_opt_in_and_only_runs_in_mode_b(make_su, enabled, mode):
-    rig = make_su(enabled=enabled, mode=mode)
+def test_su_also_follows_one_coding_agent(make_su):
+    rig = make_su(mode="a")
+    late.advance(rig.ctx, "execution_review_pending")
+    assert commits(rig) == ["H-OC ux-0-round-1"]
+    assert [row["stage"] for row in early.events(rig.ctx) if row["type"] == "StageStarted"][-3:] == ["SQ", "SU", "S6"]
+
+
+@pytest.mark.parametrize(("verdicts", "rounds"), [(["not_resolved"] * 4, 2), (["not_resolved", "regressed"], 3)])
+def test_light_su_looks_at_the_change_and_leaves_the_last_remarks_to_the_owner(make_su, verdicts, rounds):
+    rig = make_su(mode="a", verdicts=verdicts)
+    rig.ctx = replace(rig.ctx, ux_light=True)
+    late.advance(rig.ctx, "execution_review_pending")
+    review = rig.state.calls[0][1]
+    assert re.search(rf"Review only what this use case added or changed; `git diff [0-9a-f]{{40}} HEAD -- {WEB}`", review)
+    assert "Review every page" not in review and '"not_resolved"' in rig.state.calls[3][1]  # the writer reads the verdict
+    assert len(commits(rig)) == rounds
+    proof = late.artifact(rig.ctx, "ux_evidence_v1.json")
+    report = early.record(rig.ctx, "hoc_execution_report_v1.md").read_text(encoding="utf-8")
+    if rounds == 2:
+        assert [row["id"] for row in proof["left_open"]] == ["UX-1"] and "1 open remarks" in report
+        assert "## Left open after the last repair" in early.record(rig.ctx, "ux_evidence_v1.md").read_text(encoding="utf-8")
+    else:  # something the repair made worse is repaired again
+        assert "left_open" not in proof and "open remarks" not in report
+
+
+@pytest.mark.parametrize("mode", ["a", "b"])
+def test_su_is_opt_in(make_su, mode):
+    rig = make_su(enabled=False, mode=mode)
     late.advance(rig.ctx, "execution_review_pending")
     assert not rig.launches and not rig.measurements
     assert not any(row.get("stage") == "SU" or "ux_epoch" in row for row in early.events(rig.ctx))

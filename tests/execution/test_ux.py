@@ -352,7 +352,10 @@ def test_mcp_tools_require_every_pinned_package(tmp_path, package, wrong_version
             ux.mcp_tools(tmp_path)
         assert error.value.error_code == "hoc_ux_tools_missing"
         assert str(tools) in str(error.value)
-        assert f"npm install --save-exact --ignore-scripts {package}@{pins[package][0]}" in str(error.value)
+        message = str(error.value)
+        assert message.startswith(f"{package}@{pins[package][0]} is missing")
+        command = message.partition("npm install --save-exact --ignore-scripts ")[2]
+        assert all(f"{name}@{version}" in command for name, (version, *_) in pins.items())  # one command installs them all
 
 
 def test_fixture_gates_all_five_ux_attachments():
@@ -361,6 +364,9 @@ def test_fixture_gates_all_five_ux_attachments():
     assert fixture.index('await attach("url",') < fixture.index(call)
     for kind in ("axe", "screenshot-phone", "aria-phone", "axe-phone", "ux-error"):
         assert f'"{kind}"' in fixture
+    # Only the UX agent's own runs print; the Harness's evidence runs stay as they were.
+    assert fixture.count("SDLC_QA_UX_PRINT") == 3 and 'if (process.env.SDLC_QA_UX_PRINT !== "1") return;' in fixture
+    assert fixture.count("printAxe(step + ") == 2
 
 
 def _journey(sc, *steps, status="passed"):

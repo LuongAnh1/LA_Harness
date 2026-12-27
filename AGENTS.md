@@ -29,7 +29,7 @@ UC text
     mode A: k = 1) -> S4 tích hợp + pipeline -> S5 reviewer-final, mỗi finding có test đỏ rồi xanh
     -> SQ QA theo SC (nhóm <= 3 SC, song song theo RAM đo được, reviewer-qa chấm từng SC/AC)
        hoặc SA nếu run bật luồng nghiệm thu (bộ test nghiệm thu viết mù song song Design, khóa trước Phase 4)
-    -> SU UX (chỉ mode B, tắt mặc định): U0 evidence + axe -> U1 reviewer-ux -> U2 agent ux sửa web
+    -> SU UX (tắt mặc định; kiểu review cuối: bản nhẹ, <= 2 vòng): U0 evidence + axe -> U1 reviewer-ux -> U2 agent ux sửa web
        -> U3 journeys + pipeline -> U4 recheck -> ux_evidence_v1.html
     -> S6 báo cáo -> checkpoint cuối -> hoc_execution_approved
 ```

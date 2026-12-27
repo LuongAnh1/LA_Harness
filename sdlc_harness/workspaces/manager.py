@@ -19,6 +19,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import time
 from typing import Callable, Iterator
 
 from ..core.config import Settings
@@ -955,14 +956,22 @@ class RunWorkspaceManager:
             return exc.message
 
     def _worktree_registry(self, canonical_repo: Path, *, run_id: str) -> dict[Path, dict[str, str]]:
-        raw = self._git(
-            canonical_repo,
-            "worktree",
-            "list",
-            "--porcelain",
-            error_code="workspace_path_invalid",
-            run_id=run_id,
-        )
+        for attempt in range(6):
+            try:
+                raw = self._git(
+                    canonical_repo,
+                    "worktree",
+                    "list",
+                    "--porcelain",
+                    error_code="workspace_path_invalid",
+                    run_id=run_id,
+                )
+                break
+            except HarnessError:
+                # Git cannot list a worktree that another thread is adding right now ("failed to read .../commondir").
+                if attempt == 5:
+                    raise
+                time.sleep(0.05 * 2 ** attempt)
         entries: dict[Path, dict[str, str]] = {}
         current: dict[str, str] = {}
         for line in [*raw.splitlines(), ""]:

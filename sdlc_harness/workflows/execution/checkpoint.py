@@ -122,6 +122,7 @@ class _CheckpointStage:
             report["ux"] = {
                 **{key: ux[key] for key in (grading_key, "findings", "verdicts", "fixes", "test_changes", "outside_web", "commits")},
                 "ax_before": len(ux["ax_before"]), "ax_after": len(ux["ax_after"]),
+                **({"left_open": ux["left_open"]} if ux.get("left_open") else {}),
                 "evidence_page": ctx.store.relative(page),
             }
             if self._uses_sa:
@@ -190,6 +191,8 @@ class _CheckpointStage:
                 suite = report["ux"]["acceptance_suite"]
                 lines += ["", f"SU acceptance suite passed {suite['checks']['passed']} checks at `{suite['head']}`."]
             lines += ["", "[SU UX evidence](ux_evidence_v1.html)"]
+            if left := report["ux"].get("left_open"):
+                lines += ["", f"The user interface still has {len(left)} open remarks, listed in the [UX evidence](ux_evidence_v1.md)."]
         if self.ctx.document_note:
             lines += ["", self.ctx.document_note]
         lines += ["", "[Base report](base_report_v1.json)", ""]

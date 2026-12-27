@@ -52,6 +52,13 @@ def mcp_tools(runtime_root: Path) -> dict[str, Path]:
     }
 
 
+def require_tools(runtime_root: Path) -> None:
+    """Say what is missing before a run starts, not after hours of work."""
+
+    axe_script(runtime_root)
+    mcp_tools(runtime_root)
+
+
 def _tool_script(runtime_root: Path, name: str, version: str, entry: str) -> Path:
     tools = runtime_root / "qa-tools"
     package = tools / "node_modules" / name
@@ -62,8 +69,10 @@ def _tool_script(runtime_root: Path, name: str, version: str, entry: str) -> Pat
         manifest = None
     if isinstance(manifest, dict) and manifest.get("version") == version and script.is_file():
         return script
-    raise HarnessError("hoc_ux_tools_missing", f"In {tools}, run `npm install --save-exact --ignore-scripts "
-                       f"{name}@{version}`.")
+    pinned = {"axe-core": AXE_VERSION, "chrome-devtools-mcp": CHROME_DEVTOOLS_MCP_VERSION,
+              "react-devtools-cdt-mcp": REACT_DEVTOOLS_CDT_MCP_VERSION, "modern-web-guidance": MODERN_WEB_GUIDANCE_VERSION}
+    raise HarnessError("hoc_ux_tools_missing", f"{name}@{version} is missing. In {tools}, run `npm install --save-exact "
+                       f"--ignore-scripts {' '.join(f'{key}@{value}' for key, value in pinned.items())}`.")
 
 
 def page_key(url: str) -> str:

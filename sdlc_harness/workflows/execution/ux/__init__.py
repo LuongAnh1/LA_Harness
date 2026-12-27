@@ -7,5 +7,5 @@ cho agent quan sát giao diện. `report.py` trình bày kết quả trước v�
     `dossier` → lượt reviewer → lượt sửa trong `ux_session`
         → chạy lại journey → kiểm lại finding → `evidence_html`
 
-Phase 4 chỉ đi vào SU khi bật UX ở mode B. Reviewer quyết định finding nào đã
+Phase 4 chỉ đi vào SU khi bật UX. Reviewer quyết định finding nào đã
 được giải quyết dựa trên bằng chứng của lần chạy lại."""

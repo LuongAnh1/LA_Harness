@@ -9,7 +9,7 @@ dùng chung journal, agent và worktree. `run` chọn stage theo mốc trong `fl
     S5    (final_review.py) _final_review → xử lý finding
       → SA (../acceptance/stage.py) run_acceptance khi dùng luồng nghiệm thu
       → hoặc SQ (qa/stage.py) _qa khi bật QA
-    SU    (ux/stage.py)   _ux khi bật UX ở mode B
+    SU    (ux/stage.py)   _ux khi bật UX
     S6    (checkpoint.py) _checkpoint → chờ owner duyệt kết quả
 
 Journal giữ lý do dừng để lần tiếp tục biết mốc nào còn hiệu lực."""
@@ -229,7 +229,7 @@ class _Execution(_BaseStage, _WaveStage, _IntegrationStage, _FinalReviewStage, _
                 self._stage_finish("SQ")
                 if not self.stop.is_set():
                     self._save(qa_done=True)
-            if self.ctx.ux_enabled and self.ctx.mode == "b" and not self.stop.is_set() and not self.record.get("ux_done"):
+            if self.ctx.ux_enabled and not self.stop.is_set() and not self.record.get("ux_done"):
                 self._in_su = True
                 self._save(ux_epoch=self._stage_epoch("SU"))
                 self._stage_start("SU")

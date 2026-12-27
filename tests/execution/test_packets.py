@@ -223,6 +223,7 @@ def test_legacy_packet_bytes_match_the_pre_test_first_packet(plan, mode, role, e
                          typecheck=["tsc"], unit=["vitest", "run"])
     # Reworded on 2026-12-27: with one coding agent the final reviewer judges extra files after the commit.
     packet = packet.replace("A reviewer judges each of them. ", "A reviewer decides before anything is committed. ")
+    packet = packet.replace("Follow how the existing code already does the same kind of thing, including how it looks to a user.\n", "")
     assert sha256(packet.encode("utf-8")).hexdigest() == expected
 
 
