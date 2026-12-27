@@ -501,6 +501,74 @@ def test_progress_tells_active_turn_reviews_and_facts(ops, monkeypatch):
     assert (active["role"], active["step"], active["turn_id"], active["commands"]) == ("phase-refiner", None, "phase-refiner_a2", 1)
 
 
+def test_progress_tells_the_execution_from_its_journal(ops):
+    service, run = ops
+    artifacts, locks = run / "artifacts", run.parent.parent / "locks"
+    write(run / "state.json", {"status": "hoc_executing", "source_ref": "dataset_use_case:conduit:UC4"})
+
+    def at(minute):
+        return f"1970-01-01T00:{minute:02d}:00+00:00"
+
+    def measured(role, step, start, end, agent="integration", **more):
+        return {"type": "TurnMeasured", "agent_id": agent, "role": role, "turn_kind": step, "started_at": at(start), "ended_at": at(end), **more}
+
+    def started(agent, step, start, **more):
+        return {"type": "TurnStarted", "agent_id": agent, "turn_kind": step, "started_at": at(start), **more}
+
+    green = {"ok": True, "stage": "unit"}
+    write(run / "hoc_execution/agent_events.jsonl", [
+        {"type": "StageStarted", "agent_id": "base", "stage": "S1", "started_at": at(1)},
+        started("base", "base", 1), measured("base", "base", 1, 3, "base"), measured("reviewer-scope-base", "reviewer-scope", 3, 4, "base"),
+        {"type": "TurnChecked", "agent_id": "base", "turn_kind": "base", "result": "scope_rejected", "files": ["a", "b"],
+         "causes": [{"file": "a", "cause": "review_rejected"}], "received_at": at(4)},
+        started("base", "fix", 4, fix_packet={"kind": "scope_rejected"}), measured("base", "fix", 4, 5, "base"),
+        {"type": "TurnChecked", "agent_id": "base", "turn_kind": "fix", "result": "queued", "gate": green, "received_at": at(6)},
+        {"type": "MergeFinished", "agent_id": "base", "result": "merged", "gate": green, "merged_at": at(6)},
+        {"type": "StageStarted", "agent_id": "base", "stage": "SQ", "started_at": at(10)},
+        {"type": "QaSlots", "agent_id": "integration", "reason": "start", "groups": 2},
+        {"type": "QaTurnStarted", "agent_id": "integration", "role": "qa-g1", "group": ["SC-1", "SC-2"]},
+        {"type": "QaTurnStarted", "agent_id": "integration", "role": "qa-g2", "group": ["SC-3"]},
+        measured("qa-g1", "qa", 10, 12),
+        {"type": "QaTurnChecked", "agent_id": "integration", "role": "qa-g1", "group": ["SC-1", "SC-2"], "status": "accepted",
+         "results": {"SC-1": {"status": "pass"}, "SC-2": {"status": "fail"}}},
+        {"type": "QaEvidenceRun", "agent_id": "integration", "status": "passed"},
+        measured("reviewer-qa-g1", "qa_review", 13, 14),
+        {"type": "QaReview", "agent_id": "integration", "group": ["SC-2"], "verdicts": [
+            {"sc": "SC-2", "ac": "AC-1", "verdict": "satisfied"}, {"sc": "SC-2", "ac": "AC-2", "verdict": "weak_evidence"}]},
+        {"type": "PipelineFinished", "agent_id": "integration", "status": "failed", "stage": "browser_e2e", "attempt": 1,
+         "browser_only_failure": True, "started_at": at(14), "ended_at": at(16)},
+    ])
+    calls = [("base", 2), ("reviewer-scope-base", 4), ("base", 5), ("qa-g1", 12), ("reviewer-qa-g1", 14), ("unknown", 15)]
+    write(run / "events.jsonl", [
+        {"type": "checkpoint_approved", "timestamp": at(1), "phase": "hoc_execution", "data": {"checkpoint_type": "implementation_plan_review"}},
+        *({"type": "codex_call_completed", "timestamp": at(minute), "phase": "hoc_execution", "data": {"role": role}} for role, minute in calls)])
+    for role in ("base", "qa-g2"):  # What a turn does now is told by its order, or by its role.
+        path = artifacts / f"codex_{role}_now_prompt.txt"
+        path.write_text("# Work turn", encoding="utf-8")
+        os.utime(path, (20 * 60, 20 * 60))
+    told = service.progress("run_a")
+    rows = [{key: value for key, value in row.items() if key in (
+        "stage", "check", "step", "cause", "number", "rejected", "total", "passed", "groups", "scenarios", "result", "failed_stage")
+        and value is not None} for row in told["story"]]
+    assert told["story"][0]["phase"] == "plan" and "stage" not in told["story"][0]
+    assert rows[1:] == [
+        {"stage": "S1", "step": "base", "number": 1},
+        {"stage": "S1", "step": "reviewer-scope", "number": 1, "rejected": 1, "total": 2},
+        {"stage": "S1", "step": "fix", "cause": "scope_rejected", "number": 1},
+        {"stage": "S1", "check": "turn", "step": "fix", "result": "queued"},
+        {"stage": "SQ", "check": "qa_groups", "groups": 2, "scenarios": 3},
+        {"stage": "SQ", "step": "qa", "number": 1, "result": "accepted", "total": 2, "passed": 1},
+        {"stage": "SQ", "check": "qa_run", "result": "passed"},
+        {"stage": "SQ", "step": "qa_review", "number": 1, "total": 1, "passed": 0},
+        {"stage": "SQ"},
+        {"stage": "SQ", "check": "pipeline", "result": "failed", "failed_stage": "browser_e2e"},
+    ]
+    assert told["last"] == {"event": "PipelineFinished", "stage": "SQ", "result": "failed", "attempt": 1, "browser_only": True}
+    with WorkspaceFileLock(locks / "codex-run_a-base.lock"), WorkspaceFileLock(locks / "codex-run_a-qa-g2.lock"):
+        active = {turn["role"]: (turn["step"], turn["cause"]) for turn in service.progress("run_a")["active"]}
+    assert active == {"base": ("fix", "scope_rejected"), "qa-g2": ("qa", None)}
+
+
 def test_use_cases_are_the_loadable_ones_in_number_order(tmp_path):
     folder = tmp_path / "fixtures/conduit"
     folder.mkdir(parents=True)

@@ -1,15 +1,18 @@
 # Design the change
 
-You are the Designer. Read the approved requirements at {{REQ_REF}} and the repository (CodeGraph is available), then
-write the design to {{DESIGN_REF}}. Do not change any code.
+You are the Designer. Read the requirements at {{REQ_REF}} and the repository (CodeGraph is available), then write the
+design to {{DESIGN_REF}}. Do not change any code.
 
 The requirements are final: the `Answer:` line of each question Q-n is fixed. Write
 what a developer needs to implement them in this repository:
 
 1. Every existing endpoint, query, data model, screen and component the use case affects, and how each must change,
    including the ones the requirements do not name but that read or write the same data.
-2. The new data fields, migration and backfill, endpoints, UI pieces and seed changes.
+2. The new data fields, migration and backfill, endpoints and UI pieces it takes.
 3. How each scenario below runs through these units.
+
+Design the smallest change to this repository that makes every acceptance criterion hold. Leave out any table, column,
+lock, library or mechanism the criteria hold without.
 
 Design each unit once. An endpoint, query or screen that several scenarios use is one unit that describes every branch
 it takes (status and body for an endpoint), not one copy per scenario. Keep the repository's existing behavior unless a
@@ -23,9 +26,12 @@ requirement decision, prefer the option that keeps the repository's existing beh
 requirement asks, and cite the file that shows the existing behavior.
 
 The repository runs on a database that already holds real users' data. Migrations must keep existing rows and their
-values except where a requirement asks to change them. The seed must stay safe to run again on that database: it may
-create and restore its own demo records as it does today, and it must never delete or change records that users
-created.
+values except where a requirement asks to change them. Leave the seed script as it is unless a requirement needs demo
+data it does not create. Then add only that data: it may create and restore its own demo records as it does today, and
+it must never delete or change records that users created.
+
+A unit test file belongs to the Files of the unit whose behavior it checks, not to a unit of its own. Leave a check
+that crosses several units to the integration stage and say so under Notes.
 
 ## Scenarios
 
@@ -83,5 +89,3 @@ and errors>
 
 ## Notes
 ```
-
-Write the design with the write tool and read it once to check it.

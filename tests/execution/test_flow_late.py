@@ -96,6 +96,8 @@ def make_context(workspace, *, override=None, failures=(), mode="a", findings="n
             raise RuntimeError("Unscripted integration repair")
         if role == "reviewer-final" and task.startswith("# reviewer-final recheck"):
             assert read_only
+            if "it still fails" in task:
+                return DECISIONS + "| F-1 | repair_product | U-2 | - | Product still wrong |"
             return RECHECK + "| F-1 | ok | Approved behavior restored |"
         if role == "reviewer-final":
             assert read_only
@@ -1285,12 +1287,64 @@ def test_final_red_stops_even_with_unused_pipeline_budget(workspace):
     advance(ctx, "base_done", "wave_done", "integration_done")
     assert "F-1 (selected-3.json)" in advance(ctx, "stopped").reason
     assert len(fixes) == 2 and len(runner.calls) == 3
-    assert "Previous fix evidence: selected-2.json" in fixes[1]
+    assert "Previous fix evidence: Product still wrong (latest test result: selected-2.json)" in fixes[1]
     history = early.events(ctx)
     repairs = [row for row in history if row["type"] == "FindingRepairStarted"]
-    assert [row["reasons"] for row in repairs] == [["green_failed"]]
+    assert [row["reasons"] for row in repairs] == [["repair_product"]]
     assert not any(row["type"] == "FindingDisposition" for row in history)
     assert execution_metrics(history)["finding_repair_rounds"] == 1
+
+
+def test_one_coding_agent_keeps_extra_files_for_the_final_reviewer(workspace):
+    reason = "## Out of scope\n| File | Why |\n| --- | --- |\n| src/extra.ts | The page imports it |\nDONE"
+    judged = []
+
+    def worker(role, root, task, read_only):
+        assert not role.startswith("reviewer-scope")
+        if role == "base":
+            WRITE(root, "src/base.ts", "foundation\n")
+            WRITE(root, "src/silent.ts", "no reason given\n")
+            return "DONE"
+        if role == "agent-1" and early.task_group(task) == "G-1":
+            WRITE(root, "src/a.ts", "a\n")
+            WRITE(root, "src/extra.ts", "extra\n")
+            return reason
+        if role == "reviewer-final":
+            judged.append(task)
+        return None
+
+    ctx = make_context(workspace, override=worker)
+    advance(ctx, "base_done", "wave_done", "integration_done", "execution_review_pending")
+    assert not any(row.get("turn_kind") == "reasons" for row in early.events(ctx))
+    assert "- `src/silent.ts`: The agent gave no reason." in judged[0] and "- `src/extra.ts`: The page imports it" in judged[0]
+    assert "extended src/extra.ts · The page imports it (the agent's reason" in early.record(ctx, "hoc_execution_report_v1.md").read_text(encoding="utf-8")
+
+
+def test_a_locked_test_that_stays_red_is_corrected_when_the_reviewer_finds_it_wrong(workspace):
+    fixes, tests = [], []
+
+    def worker(role, root, task, read_only):
+        if role == "integration" and "## Write finding tests" in task:
+            tests.append(task)
+            WRITE(root, SPEC, "one way to fix\n" if len(tests) == 1 else "the result a user gets\n")
+            return FINDING_TESTS + f"| F-1 | {SPEC} | api | |\nDONE"
+        if role == "agent-1" and task.startswith("# Fix"):
+            fixes.append(task)
+            WRITE(root, "src/a.ts", "another way to fix\n")
+            return "DONE"
+        if role == "reviewer-final" and task.startswith("# reviewer-final recheck"):
+            assert "still fails" in task and "one way of meeting it" in task
+            return DECISIONS + f"| F-1 | repair_test | - | {SPEC} | The product is right, the test demands one way |"
+        return None
+
+    runner = SelectedTests("failed", "failed", "passed")
+    ctx = replace(make_context(workspace, override=worker, findings=ONE_FINDING), selected_test_runner=runner)
+    advance(ctx, "base_done", "wave_done", "integration_done", "execution_review_pending")
+    assert "not one way of reaching it" in tests[0] and "the test demands one way" in tests[1]
+    assert len(fixes) == 1 and (workspace[2] / "src/a.ts").read_text() == "another way to fix\n"
+    history = early.events(ctx)
+    assert [row["reasons"] for row in history if row["type"] == "FindingRepairStarted"] == [["repair_test"]]
+    assert "corrected_test_passed" in [row["result"] for row in history if row["type"] == "FindingDisposition"]
 
 
 def test_resume_final_review_batches_coverage_and_rejection_before_last_red_green_fix(workspace, monkeypatch):
@@ -1615,7 +1669,7 @@ def test_unit_findings_follow_gate_evidence(workspace, scenario):
     if scenario == "green_failed":
         expected.insert(1, ("green", "failed"))
         repair, = [row for row in history if row["type"] == "FindingRepairStarted"]
-        assert repair["reasons"] == ["green_failed"] and repair["round"] == 1
+        assert repair["reasons"] == ["repair_product"] and repair["round"] == 1
     assert observation == expected
     assert all(allowed == {proof} for _, allowed in other_gates)
     assert {root == workspace[2] for root, _ in other_gates} == {True, False}

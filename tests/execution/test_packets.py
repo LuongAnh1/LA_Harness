@@ -180,7 +180,7 @@ def test_r4_group_packet_includes_intents_and_undelivered_feedback(plan):
     assert "packages/db/src/adapter.ts` (extended)" in packet
     assert "keep the changes and add a `## Out of scope` table" in packet
     assert "| File | Why |" in packet
-    assert "A reviewer decides before anything is committed." in packet
+    assert "A reviewer judges each of them." in packet
     assert "Files owned by or already claimed by another agent are never accepted." in packet
     assert "Never run docker, database clients or migrations" in packet
     assert "BLOCKED: <file> <why>" in packet
@@ -204,6 +204,15 @@ def test_r4_mode_b_packet_contains_all_groups_in_the_scheduled_turn(plan):
     assert "20261126000100_add_article_drafts/migration.sql" in packet
 
 
+def test_packet_gives_the_generate_command_only_to_the_task_that_owns_the_schema(plan):
+    schema = "packages/db/prisma/schema.prisma"
+    packets = {role: turn_packet(plan, tasks, mode="a", role=role, barrels=(), new_design_files=(), typecheck=["tsc"], unit=["vitest"],
+                                 generate=(schema, ("npm", "run", "db:generate"))) for role, tasks in (("base", ["base"]), ("agent-1", ["G-1"]))}
+    owner = "base" if schema in plan["base"]["files"] else "agent-1"
+    assert 'argv `["npm", "run", "db:generate"]`' in packets[owner]
+    assert "db:generate" not in packets["agent-1" if owner == "base" else "base"]
+
+
 @pytest.mark.parametrize(("mode", "role", "expected"), [
     ("a", "base", "1af47c9c930b6a8129a4c10ee9bc02818faba5b9b1a8a152c67fd8d3b66dc47a"),
     ("b", "agent-1", "7d36a799a9cc8be4982143c51867de2e34097b1393655a54547aed64ac45ffa7"),
@@ -212,6 +221,8 @@ def test_legacy_packet_bytes_match_the_pre_test_first_packet(plan, mode, role, e
     tasks = ["base"] if role == "base" else plan["schedule"]["mode_b"]["agents"][0]["turns"][0]
     packet = turn_packet(plan, tasks, mode=mode, role=role, barrels=(), new_design_files=(),
                          typecheck=["tsc"], unit=["vitest", "run"])
+    # Reworded on 2026-12-27: with one coding agent the final reviewer judges extra files after the commit.
+    packet = packet.replace("A reviewer judges each of them. ", "A reviewer decides before anything is committed. ")
     assert sha256(packet.encode("utf-8")).hexdigest() == expected
 
 

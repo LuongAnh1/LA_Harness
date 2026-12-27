@@ -455,6 +455,7 @@ if ($badPaths.Count) { throw "Invalid source paths: $badPaths" }
     "rtk rg --files docs/sdlc-local",
     "rtk proxy npm run typecheck",
     "npm run test:unit -- apps/web/src/components/Pages/Home/Home.test.tsx",
+    "npm run db:generate",
     "npx vitest run apps/api/src/view/articleViewer.test.ts",
     'rtk codegraph explore "prismaErrorHandler P2002 field mapping"',
     "for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i].Contains('U-24')) { $lines[$i] } }",
@@ -475,6 +476,7 @@ def test_ordinary_agent_commands_are_not_forbidden(command):
     ("psql -h 127.0.0.1 -p 50233 -U sdlc", "database client"),
     ("npx prisma migrate reset --force", "database change"),
     ("rtk npm run db:reset", "database change"),
+    ("npm run db:generate:all", "database change"),
     ("npm run test:e2e", "database change"),
     ("npx playwright test tests/e2e/draft-race-api.spec.ts", "browser tests"),
     ("npm run dev --workspace @sdlc-target/api", "server"),
@@ -695,6 +697,7 @@ def test_turn_env_reaches_the_codex_process_and_allows_its_config(worker, monkey
     assert "X" not in envs[-1] and envs[-1]["CLAUDE_CONFIG_DIR"] == os.environ.get(
         "CLAUDE_CONFIG_DIR", str(Path.home() / ".claude"))
     assert envs[-1]["DISABLE_TELEMETRY"] == "1"  # modern-web-guidance would send search queries to Google
+    assert envs[-1]["PSExecutionPolicyPreference"] == os.environ.get("PSExecutionPolicyPreference", "RemoteSigned")  # npm.ps1
 
 
 def test_commands_are_logged_and_a_forbidden_start_stops_the_turn(worker, monkeypatch):

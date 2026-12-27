@@ -301,7 +301,7 @@ class _Turns:
             raise _Stopped(f"BLOCKED: {status.path} {status.reason}")
 
     def _review_scope(self, actor, tasks, root, files, answer, scope, parent, repair_requests, *,
-                      region_files=(), finding_writer=False):
+                      region_files=(), finding_writer=False, final_review_judges=False):
         outside = classify_outside_files(
             self.ctx.plan, files, mode=self.ctx.mode, agent_id=actor.id, barrels=self.barrels,
             claims=self._on_main(self._claims),
@@ -320,6 +320,13 @@ class _Turns:
                 return {path: entries[path] for path in outside}
             raise ValueError("Missing or unexpected Out of scope rows")
 
+        if final_review_judges and not strict:
+            try:
+                why = reasons(answer)
+            except ValueError:
+                why = dict.fromkeys(outside, "The agent gave no reason.")
+            evidence = {path: {"class": item.kind, "why": why[path], "reviewed": False} for path, item in outside.items()}
+            return self._on_main(self._accept, actor, tasks, files, evidence), {}
         try:
             why = reasons(answer)
         except ValueError:
@@ -461,7 +468,7 @@ class _Turns:
             e2e_command=e2e_command() if self._runs_specs(actor.id, kind) else None,
             expect_red=finding_tests is not None, protected_paths=self.protected_paths,
             test_first_locked=test_first_locks.keys(),
-            repair_requests=repair_requests,
+            repair_requests=repair_requests, generate=self.generate,
         )
         if locked and not finding_tests:
             packet += "\nFinding tests locked for the rest of the run: " + ", ".join(sorted(locked)) + "\n"
@@ -699,6 +706,10 @@ class _Turns:
             if any(path.casefold().split("/")[:2] == ["docs", "sdlc-local"] for path in result.files):
                 raise _Stopped("A read-only local snapshot would enter Git")
             options = {"region_files": regions.keys(), "finding_writer": True} if finding_tests else {}
+            if self.ctx.mode == "a" and actor.id != "integration" and route_id is None:
+                # One agent writes all the code, so an extra file cannot collide with another agent's work (UC5
+                # 2026-12-27: two reviewer turns and a repair over exports the Plan had not listed).
+                options["final_review_judges"] = True
             causes, repair_review = self._review_scope(actor, tasks, root, result.files, answer, scope, parent,
                                                        repair_requests, **options)
             if repair_review:

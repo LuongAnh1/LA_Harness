@@ -48,7 +48,9 @@ class _FinalReviewStage:
             pipeline_ref = stage(None, name="pipeline.json", text=(self.ctx.store.repo_root / log).read_text(encoding="utf-8"))
             _, findings = self._formatted(
                 actor, "reviewer-final", self.h, "reviewer-final",
-                reviewer_final_packet(plan_ref, diff_ref, pipeline_ref, test_first_ref=self._stage_test_first()),
+                reviewer_final_packet(plan_ref, diff_ref, pipeline_ref, test_first_ref=self._stage_test_first(),
+                                      extra_files=[(path, item["why"]) for row in self.events if row["type"] == "ScopeExtended"
+                                                   for path, item in row["evidence"].items() if item.get("reviewed") is False]),
                 lambda text: parse_base_review(text, self.unit_owners.keys(), self.ctx.known_ids), read_only=True,
             )
             self._append(actor, "FinalReview", findings=findings)
@@ -297,7 +299,7 @@ class _FinalReviewStage:
                                 final_revision=True, reasons=sorted(reasons), findings=retry,
                                 finding_ids=[item["finding_id"] for item in retry])
 
-    def _finding_rechecks(self, batch, findings, fixes, *, rejections=None, coverage=None):
+    def _finding_rechecks(self, batch, findings, fixes, *, rejections=None, coverage=None, still_red=()):
         actor = self.actors["integration"]
         results = {row["finding_id"]: row for row in self._actor_events(actor, "FindingRecheck") if row["step"] == batch}
         pending = [item for item in findings if item["finding_id"] not in results]
@@ -338,15 +340,15 @@ class _FinalReviewStage:
             verdicts = {key: receipt["verdicts"][key] for key in diffs}
         else:
             context = {}
-            if self.record.get("bounded_finding_repairs") and any(rejections.get(key) for key in diffs):
+            if self.record.get("bounded_finding_repairs") and any(rejections.get(key) or key in still_red for key in diffs):
                 latest = {r["finding_id"]: r for r in self._actor_events(actor, "FindingTest")}
                 for item in pending:
                     key = item["finding_id"]
                     obs = latest.get(key, {})
-                    context[key] = {"disputed": bool(rejections.get(key)), "units": item["units"],
+                    context[key] = {"disputed": bool(rejections.get(key)) or key in still_red, "units": item["units"],
                                     "tests": [finding_case_name(c) for c in finding_selectors(item)],
                                     "status": obs.get("status", "untested"), "log_ref": obs.get("log_ref"),
-                                    "has_fix": bool(fixes[key])}
+                                    "has_fix": bool(fixes[key]), "still_red": key in still_red}
                     if obs.get("log_ref") and (source := self.ctx.store.repo_root / obs["log_ref"]).is_file():
                         context[key]["log_ref"] = self.ctx.worktrees.stage_local_file(
                             None, name=f"finding-result-{key}.json", text=source.read_text(encoding="utf-8"))
@@ -416,9 +418,14 @@ class _FinalReviewStage:
                           if row.get("step") == "finding-tests")
             for key, check in coverage.items():
                 fixes[key] = self._coverage_changes(check, before)
+        # A locked test that stays red after a repair may itself be wrong: ask before the last round follows it (UC5
+        # 2026-12-27: the test demanded one way to fix, and the product was bent to it).
+        still_red = {key for key, check in green.items() if check["status"] != "passed"} if (
+            self.record.get("bounded_finding_repairs")) else set()
         reviewed = {} if final else self._finding_rechecks(
-            batch, [item for item in findings if rejected[item["finding_id"]] or not item.get("red_ref")],
-            fixes, rejections=rejected, coverage=coverage,
+            batch, [item for item in findings if rejected[item["finding_id"]] or not item.get("red_ref")
+                    or item["finding_id"] in still_red],
+            fixes, rejections=rejected, coverage=coverage, still_red=still_red,
         )
         retry, reasons = [], set()
         for item in findings:
@@ -428,6 +435,8 @@ class _FinalReviewStage:
             if decision in {"repair_test", "repair_product", "invalid_finding"}:
                 next_item = {**item, "dispute_decision": decision, "retry_evidence": review["evidence"],
                              "review_tests": review["tests"], "recheck_ref": review["version"]}
+                if finding_id in still_red:
+                    next_item["retry_evidence"] += f" (latest test result: {green[finding_id]['log_ref']})"
                 if decision == "repair_product":
                     next_item["units"] = review["units"]
                 else:

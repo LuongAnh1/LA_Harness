@@ -667,7 +667,7 @@ test("rerun forms accept only listed valid commits and show the operation proces
   const draft = new Map();
   const history = [{ operation_status: "interrupted", error_code: "operation_killed", process: { pid: 42, log: "ops_processes/op_1/output.log" } }];
   const body = String(actionContent(pending, history, draft, "", "", null, reruns));
-  assert.match(body, /data-action="continue_run".*Chạy công đoạn tiếp theo. Gọi agent thật, có thể lâu/s);
+  assert.match(body, /data-action="continue_run".*Chạy tiếp tới lần cần chủ dự án quyết định. Gọi agent thật, có thể lâu/s);
   assert.match(body, /Chạy nền, tắt server không ảnh hưởng/);
   assert.match(body, /Tiến trình.*Đã dừng ngay.*42.*path=ops_processes%2Fop_1%2Foutput.log/s);
   assert.match(body, /Giữ mã như hiện tại.*value="456"\s+disabled.*would drop product code/s);
@@ -681,6 +681,36 @@ test("rerun forms accept only listed valid commits and show the operation proces
       draft.set("commit-" + action, sha);
       assert.deepEqual(shortArguments(action, draft, reruns), sha === "123" ? { reason: "chạy lại", from_commit: sha } : null);
     }
+  }
+});
+
+test("the to-do tab shows the decision before git has listed the commits, and lists them once per state of the run", async () => {
+  const { actionsTab } = await import(opsModule("actions.js"));
+  const shown = [], asked = [];
+  let answer;
+  const listing = new Promise(resolve => { answer = resolve; });
+  const pending = { run_id: "slow", writable: true, status: "waiting_hoc_execution_review", allowed_next_actions: ["approve_checkpoint", "rerun_qa"],
+    pending_checkpoint: { checkpoint_id: "c", type: "hoc_execution_review", artifact_path: "", review_projection_ref: "" } };
+  const ctx = { id: "slow", base: "/runs/slow", check() {}, show: (_, body) => shown.push(String(body)),
+    json: async path => { asked.push(path); return path.includes("rerun-commits") ? listing : path.includes("pending") ? pending : { operations: [] }; } };
+  const root = { querySelector: () => null, querySelectorAll: () => [] };
+  globalThis.document = { getElementById: () => root };
+  try {
+    const loading = actionsTab(ctx, { updated_at: "1", writable: true }, null, () => {});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(shown.length, 1);
+    assert.match(shown[0], /Duyệt kết quả cuối[\s\S]*Đang tải danh sách commit/);
+    answer({ available: true, commits: [{ sha: "123", short: "123", subject: "QA", valid: true }] });
+    await loading;
+    assert.match(shown[1], /value="123"/);
+    assert.doesNotMatch(shown[1], /Đang tải danh sách commit/);
+    await actionsTab(ctx, { updated_at: "1", writable: true }, null, () => {});
+    assert.equal(shown.length, 3);
+    assert.equal(asked.filter(path => path.includes("rerun-commits")).length, 1);
+    await actionsTab(ctx, { updated_at: "2", writable: true }, null, () => {});
+    assert.equal(asked.filter(path => path.includes("rerun-commits")).length, 2);
+  } finally {
+    delete globalThis.document;
   }
 });
 
@@ -766,6 +796,55 @@ test("the story names known steps, keeps unknown ones and escapes everything", (
     { type: "checkpoint_approved", at, checkpoint_type: "requirement_clarification" }];
   assert.equal(String(overview({ id: "r" }, { status: "requirement_drafting", phases }, progress({ story: answered }))).match(/Đã trả lời câu hỏi/g).length, 1);
   assert.match(body, /16 câu hỏi, chưa trả lời<[\s\S]*Chia việc cho các agent/);
+});
+
+test("the story of the execution says what each turn came to and what Harness found, apart from what an agent claims", () => {
+  const turn = (role, step, more = {}) => storyRow({ type: "turn", role, step, ...more }), check = (name, more) => storyRow({ type: "check", check: name, ...more });
+  const said = row => [row.who, row.title, row.tone];
+  assert.deepEqual([
+    turn("base", "fix", { cause: "own_gate_failed", number: 2 }),
+    turn("reviewer-scope-base", "reviewer-scope", { rejected: 1, total: 7 }), turn("reviewer-scope-agent-1", "reviewer-scope", { tests: 1 }),
+    turn("integration", "integration", { part: 2 }), turn("reviewer-final", "reviewer-final", { found: 2 }),
+    turn("qa-g3", "qa", { passed: 3, total: 3, result: "accepted" }), turn("reviewer-qa-g3", "qa_review", { passed: 2, total: 3 }),
+    turn("agent-1", "group", { cut_off: true }), turn("new-role", "new-step"),
+  ].map(said), [
+    ["Agent phần nền", "Sửa xong lỗi Harness kiểm ra lần 2", "ok"],
+    ["Agent xét phạm vi", "Xét file sửa thêm: từ chối 1 trên 7 file", "warn"], ["Agent xét phạm vi", "Xét file sửa thêm: đồng ý sửa 1 test đã khóa", "ok"],
+    ["Agent tích hợp", "Viết xong test cho giao diện", "ok"], ["Reviewer cuối", "Đánh giá toàn bộ thay đổi: nêu 2 lỗi", "warn"],
+    ["Agent kiểm thử nhóm 3", "Viết xong test kịch bản: tự báo đạt 3/3 kịch bản", "ok"], ["Reviewer kiểm thử nhóm 3", "Chấm bằng chứng kiểm thử: 2/3 kịch bản đạt", "warn"],
+    ["Agent 1", "Viết xong mã nguồn: bị ngắt giữa chừng", "warn"], ["Agent new-role", "Xong một lượt", "ok"],
+  ]);
+  assert.deepEqual([
+    check("turn", { agent: "base", result: "own_gate_failed", failed_stage: "typecheck" }), check("pipeline", { result: "failed", failed_stage: "browser_e2e", attempt: 1 }),
+    check("pipeline", { result: "passed", attempt: 2 }), check("finding", { finding: "F-1", test: "red", result: "failed" }), check("finding", { finding: "F-1", test: "green", result: "failed" }),
+    check("extra_files", { agent: "base", files: 6, result: "passed" }), check("qa_groups", { scenarios: 10, groups: 4 }), check("new_check", { result: "failed" }),
+  ].map(said), [
+    ["Harness", "Kiểm kết quả của Agent phần nền: lỗi kiểu dữ liệu", "warn"], ["Harness", "Kiểm toàn bộ: test giao diện hỏng", "warn"],
+    ["Harness", "Kiểm toàn bộ lần 2: đạt", "ok"], ["Harness", "Test đã tái hiện được lỗi F-1", "ok"], ["Harness", "Chạy lại test của lỗi F-1: vẫn hỏng", "warn"],
+    ["Harness", "Ghi lại 6 file Agent phần nền sửa thêm, reviewer cuối sẽ xét", "ok"], ["Harness", "Chia 10 kịch bản thành 4 nhóm", "ok"], ["Harness", "new_check", "warn"],
+  ]);
+  const at = "2026-01-01T00:00:00Z", phases = Object.fromEntries(["requirement", "design", "plan", "execution"].map(p => [p, { artifacts: [] }]));
+  const story = [{ type: "workflow_created", at, phase: "requirement" }, { type: "turn", at, phase: "plan", role: "phase-planner", step: "plan" },
+    { type: "turn", at, phase: "execution", stage: "S4", role: "integration", step: "integration" }, { type: "check", at, phase: "execution", stage: "S4", check: "pipeline", result: "passed" },
+    { type: "hoc_execution_stopped", at, phase: "execution" }];
+  const body = String(overview({ id: "r" }, { status: "hoc_executing", phases }, progress({ story })));
+  assert.deepEqual([...body.matchAll(/class="story-section">([^<]*)</g)].map(m => m[1]), ["Thực thi · Tích hợp", "Lập kế hoạch", "Làm rõ yêu cầu"]);
+});
+
+test("the card names what the agents or Harness do in the execution, and why a check runs again", () => {
+  const run = { status: "hoc_executing", stage: "SQ", run_locked: true, allowed_next_actions: [] };
+  const at = more => { const p = progress(more); p.phases.requirement.status = "done"; p.phases.execution.status = "current"; return p; };
+  const judging = [1, 2].map(n => ({ role: "reviewer-qa-g" + n, step: "qa_review", turn_id: "t" + n, started_at: "2026-01-01T00:00:00Z", commands: 0 }));
+  assert.equal(now(run, at({ active: judging })).title, "2 agent đang chấm bằng chứng kiểm thử");
+  assert.equal(now(run, at({ active: judging })).kicker, "Đang chạy · Giai đoạn 4: Thực thi · Kiểm thử theo tiêu chí");
+  assert.equal(now(run, at({ active: [judging[0], working] })).title, "2 agent đang làm việc song song");
+  assert.equal(now(run, at({ active: [{ ...judging[0], role: "integration", step: "fix", cause: "integration" }] })).title, "Agent tích hợp đang sửa lỗi khi kiểm toàn bộ");
+  const idle = last => now(run, at({ active: [], last })).title;
+  assert.match(idle({ event: "PipelineFinished", stage: "SQ", result: "failed", browser_only: true, attempt: 1 }), /kiểm lại toàn bộ lần 2, vì lần 1 có test giao diện hỏng/);
+  assert.match(idle({ event: "QaReview", stage: "SQ" }), /kiểm toàn bộ/);
+  assert.match(idle({ event: "QaTurnChecked", stage: "SQ" }), /chạy lại toàn bộ test kịch bản/);
+  assert.match(idle({ event: "MergeFinished", stage: "S5" }), /test của các lỗi reviewer nêu/);
+  assert.equal(idle(null), "Harness đang kiểm tra và chuẩn bị bước tiếp theo");
 });
 
 test("names the run setup stop in the story of a run", () => {

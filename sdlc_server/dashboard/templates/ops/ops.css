@@ -328,14 +328,15 @@ dialog {max-width: 400px; padding: 22px}
 .overview-grid {display: grid; grid-template-columns: minmax(0, 2.4fr) minmax(240px, 1fr); gap: 18px; align-items: start; font-size: 16px}
 .story h2, .totals h2 {font-size: 20px}
 .story ol {margin: 0; padding: 0; list-style: none}
-.story li:not(.story-day) {position: relative; display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 30px; padding-bottom: 16px}
-.story li:not(.story-day)::before {content: ""; position: absolute; left: 65px; top: 7px; width: 11px; height: 11px; border-radius: 50%; background: var(--tone, var(--line-strong))}
-.story li:not(.story-day)::after {content: ""; position: absolute; left: 70px; top: 22px; bottom: -3px; width: 1px; background: var(--line-strong)}
+.story li:not(.story-day, .story-section) {position: relative; display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 30px; padding-bottom: 16px}
+.story li:not(.story-day, .story-section)::before {content: ""; position: absolute; left: 65px; top: 7px; width: 11px; height: 11px; border-radius: 50%; background: var(--tone, var(--line-strong))}
+.story li:not(.story-day, .story-section)::after {content: ""; position: absolute; left: 70px; top: 22px; bottom: -3px; width: 1px; background: var(--line-strong)}
 .story li:last-child::after {display: none}
 .story li strong, .story li span {display: block}
 .story li span {font-size: 15px; color: var(--muted)}
 .story time {color: var(--muted)}
 .story-day {margin: 4px 0 12px; font-size: 14px; font-weight: 700; color: var(--faint)}
+.story-section {margin: 10px 0 14px; padding: 6px 10px; border-left: 3px solid var(--accent); background: rgba(21, 24, 22, .06); font-size: 14px; font-weight: 700}
 .story-ok {--tone: var(--ok)}
 .story-warn, .story-wait {--tone: var(--warn)}
 .story-bad {--tone: var(--bad)}

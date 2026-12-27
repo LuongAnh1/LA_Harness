@@ -1,5 +1,5 @@
 import { duration, empty, fileLink, href, html, number, panelBodies, panelTabs, pretty, table, time } from "./format.js";
-import { doing, done, roleLabel } from "./labels.js";
+import { doing, done, outcome, roleLabel } from "./labels.js";
 import { markdown } from "./markdown.js";
 
 export async function turns(ctx) {
@@ -47,7 +47,7 @@ export async function turnDetail(ctx, id) {
       <ul>${Object.entries(turn.files).map(([name, path]) => html`<li>${fileLink(ctx.id, path, name)}</li>`)}</ul>`],
   ];
   return html`<header class="turn-head"><div><p class="muted">${roleLabel(turn.role)}</p>
-      <h2 id="turn-title">${turn.active ? roleLabel(turn.role) + " " + doing(turn) : done(turn)}${verdict ? ": " + verdict.toLowerCase() : ""}</h2></div>
+      <h2 id="turn-title">${turn.active ? roleLabel(turn.role) + " " + doing(turn) : done(turn)}${verdict || (!turn.active && outcome(turn)) ? ": " + (verdict?.toLowerCase() ?? outcome(turn)) : ""}</h2></div>
       <button type="button" data-close>Đóng</button>
       ${panelTabs(panels, "turn-tab")}</header>${panelBodies(panels)}`;
 }

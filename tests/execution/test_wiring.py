@@ -91,6 +91,8 @@ def run(workspace, monkeypatch):
         ).to_dict(),
     })
     service = ApplicationService(root=store.repo_root)
+    # These tests look at the run between two stages; tests/workflows/test_fake_chain.py proves that it goes on by itself.
+    monkeypatch.setattr(service, "_go_on", lambda _store, _run_id, _settings, response: response)
     overrides = {
         "SDLC_TARGET_REPO_PATH": str(owner), "SDLC_TARGET_WORKTREE_ROOT": str(h.parent),
         "SDLC_SYNC_MODE": "mock", "SDLC_HOC_QA_ENABLED": "off",

@@ -408,7 +408,10 @@ class CodexWorker:
         # rtk (the owner's ~/.codex rule) cannot find its config directory inside the elevated sandbox even with HOME
         # set, and fails each command it wraps; with CLAUDE_CONFIG_DIR it runs (probe 2026-11-30, SQ plan section 16).
         # modern-web-guidance (an owner skill's CLI) sends each search query to Google unless DISABLE_TELEMETRY=1.
-        process_env = {"CLAUDE_CONFIG_DIR": str(Path.home() / ".claude"), **os.environ, "DISABLE_TELEMETRY": "1",
+        # The sandbox account has no script policy of its own, so PowerShell refuses npm.ps1 and the agent cannot run its
+        # tests (13 turns of three runs until UC5, 2026-12-27; `codex sandbox` runs npm with this value).
+        process_env = {"CLAUDE_CONFIG_DIR": str(Path.home() / ".claude"), "PSExecutionPolicyPreference": "RemoteSigned",
+                       **os.environ, "DISABLE_TELEMETRY": "1",
                        **(env or {})}
         code = _run_turn(argv, root=root, task=task, timeout=timeout, on_line=on_line,
                          stderr_path=answer.with_name(answer.name.replace("_answer.txt", "_stderr.txt")),

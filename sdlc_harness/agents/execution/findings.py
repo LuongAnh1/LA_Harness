@@ -41,6 +41,8 @@ def finding_tests_packet(findings, *, correction, locked, unit_dirs=(), final_re
     lines = [
         "", "## Write finding tests", "",
         "Write a test for each finding that asserts the behavior the approved Requirement or Design requires.",
+        "Assert the result a user or caller gets, not one way of reaching it: a correct fix that works differently must "
+        "pass too. The test is locked once it reproduces the finding.",
         "This commit may contain only browser specs under the e2e roots or unit test files.",
         "A reproduced test locks its relative imports through the run. Use a package import for product code "
         "the fix needs to edit.",

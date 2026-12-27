@@ -1,5 +1,5 @@
 import { active, duration, empty, fileLink, href, html, metered, shortage, table, time } from "./format.js";
-import { checkpointLabel, commandLabel, doing, done, phaseNames, roleLabel, stageLabel, statusLabel } from "./labels.js";
+import { checkText, checkpointLabel, commandLabel, doing, done, harnessDoing, outcome, phaseNames, roleLabel, stageLabel, statusLabel, wentWrong } from "./labels.js";
 
 export const phaseGoals = { requirement: "Viết tiêu chí chấp nhận và hỏi lại những điểm chưa rõ", design: "Chia thay đổi thành các đơn vị thiết kế",
   plan: "Chia việc cho các agent làm song song", execution: "Viết mã, kiểm thử và đánh giá kết quả" };
@@ -10,12 +10,14 @@ export const stopped = /paused|blocked|failed|step_review_required/;
 export function now(run, progress) {
   const phase = Object.keys(phaseNames).find(p => progress.phases[p].status === "current");
   const where = phase ? `Giai đoạn ${Object.keys(phaseNames).indexOf(phase) + 1}: ${phaseNames[phase]}` : "";
-  const kicker = text => [text, where].filter(Boolean).join(" · ");
+  const stage = phase === "execution" && run.stage ? stageLabel(run.stage) : "";
+  const kicker = text => [text, where, stage].filter(Boolean).join(" · ");
   if (progress.active.length || active(run)) {
     const [turn, ...others] = progress.active;
-    if (!turn) return { tone: "live", kicker: kicker("Đang chạy"), title: "Harness đang kiểm tra và chuẩn bị bước tiếp theo", turns: [] };
+    if (!turn) return { tone: "live", kicker: kicker("Đang chạy"), title: harnessDoing(phase === "execution" ? progress.last : null), turns: [] };
     return { tone: "live", kicker: kicker("Đang chạy"), turns: progress.active,
-      title: others.length ? `${progress.active.length} agent đang làm việc song song` : `${roleLabel(turn.role)} ${doing(turn)}` };
+      title: !others.length ? `${roleLabel(turn.role)} ${doing(turn)}`
+        : `${progress.active.length} agent ${others.every(t => doing(t) === doing(turn)) ? doing(turn) : "đang làm việc song song"}` };
   }
   if (run.status === "cancelled") return { tone: "idle", kicker: kicker("Đã đóng"), title: "Lần chạy đã đóng, dữ liệu vẫn giữ nguyên",
     detail: run.writable ? "Muốn làm tiếp thì bấm “Mở lại lần chạy” ở đầu trang." : "" };
@@ -67,8 +69,13 @@ function track(ctx, run, progress) {
 export function storyRow(event) {
   if (event.type === "turn") {
     const verdict = { ok: "đạt", needs_fix: "cần sửa" }[event.verdict];
-    return { tone: event.verdict === "needs_fix" ? "warn" : "ok", who: roleLabel(event.role),
-      title: done(event) + (event.number > 1 ? ` lần ${event.number}` : "") + (verdict ? ": " + verdict : "") };
+    const result = verdict ?? outcome(event);
+    return { tone: event.verdict === "needs_fix" || wentWrong(event) ? "warn" : "ok", who: roleLabel(event.role),
+      title: done(event) + (event.number > 1 ? ` lần ${event.number}` : "") + (result ? ": " + result : "") };
+  }
+  if (event.type === "check") {
+    const [title, good] = checkText(event);
+    return { tone: good ? "ok" : "warn", who: "Harness", title };
   }
   if (event.type === "workflow_created") return { tone: "ok", who: "Harness", title: "Nhận use case và bắt đầu" };
   if (event.by_setup) return event.type === "checkpoint_opened" ? null
@@ -89,9 +96,17 @@ const clock = at => new Date(at).toLocaleTimeString("vi-VN", { hour: "2-digit", 
 function story(ctx, progress) {
   const rows = progress.story.map(event => ({ event, row: storyRow(event) })).filter(({ row }) => row)
     // Answering questions leaves two records, a status change and a closed checkpoint.
-    .filter(({ event, row }, i, all) => event.type === "turn" || row.title !== all[i - 1]?.row.title).reverse();
-  return html`<section class="sheet story"><h2>Diễn biến</h2>${rows.length ? html`<ol>${rows.map(({ event, row }, i) => html`${
-    i === 0 || day(event.at) !== day(rows[i - 1].event.at) ? html`<li class="story-day">Ngày ${day(event.at)}</li>` : ""}
+    .filter(({ event, row }, i, all) => ["turn", "check"].includes(event.type) || row.title !== all[i - 1]?.row.title);
+  let phase = "requirement", stage = "";
+  for (const entry of rows) {
+    if (entry.event.phase && entry.event.phase !== phase) [phase, stage] = [entry.event.phase, ""];
+    stage = entry.event.stage || stage;
+    entry.section = [phaseNames[phase] ?? phase, stage && stageLabel(stage)].filter(Boolean).join(" · ");
+  }
+  rows.reverse();
+  return html`<section class="sheet story"><h2>Diễn biến</h2>${rows.length ? html`<ol>${rows.map(({ event, row, section }, i) => html`${
+    i === 0 || day(event.at) !== day(rows[i - 1].event.at) ? html`<li class="story-day">Ngày ${day(event.at)}</li>` : ""}${
+    section !== rows[i - 1]?.section ? html`<li class="story-section">${section}</li>` : ""}
     <li class="story-${row.tone}"><time datetime="${event.at}">${clock(event.at)}</time><div><strong>${row.title}</strong>
       <span>${row.who}${event.seconds ? " · " + duration(event.seconds) : ""}${event.turn_id ? html` · <a href="${href(ctx.id, "overview", { turn: event.turn_id })}">Xem lượt này</a>` : ""}</span></div></li>`)}</ol>` : empty("Chưa có diễn biến.")}
     ${progress.earlier ? html`<p class="muted">Còn ${progress.earlier} mục cũ hơn, xem ở tab Nhật ký.</p>` : ""}</section>`;

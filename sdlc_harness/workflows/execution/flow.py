@@ -27,7 +27,7 @@ from ...agents.execution.findings import is_unit_test
 from ...agents.execution.scope import plan_barrel_paths, plan_tasks
 from ...core.errors import HarnessError
 from ...profiles import get_project_profile
-from ...verification.registry import resolve_verification_stage_specs
+from ...verification.registry import resolve_verification_preparation_specs, resolve_verification_stage_specs
 from ..acceptance.lane import lane_root, lane_visibility, process_alive, spawn_lane
 from ..acceptance import stage as acceptance
 from .qa import resources as hoc_resources
@@ -114,6 +114,8 @@ class _Execution(_BaseStage, _WaveStage, _IntegrationStage, _FinalReviewStage, _
         self.seq = 0
         specs = resolve_verification_stage_specs(ctx.verification_policy, run_id=ctx.run_id)
         self.commands = {spec.stage_id: spec.argv for spec in specs}
+        self.generate = next(((spec.trigger_path, spec.argv) for spec in resolve_verification_preparation_specs(
+            ctx.verification_policy, run_id=ctx.run_id) if spec.preparation_id == "generated_source_setup"), None)
         self.test_rules = ctx.plan.get("test_rules", {})
         self.protected_paths = get_project_profile(ctx.verification_policy.project_profile_id).protected_paths
         self.unit_dirs = {

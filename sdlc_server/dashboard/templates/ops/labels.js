@@ -37,8 +37,10 @@ const settings = { requirement_reviews: "Số vòng đánh giá yêu cầu", que
   stop_base: "Dừng để duyệt phần nền", execution: "Cách viết mã", base_review: "Đánh giá phần nền", qa: "Kiểm thử theo tiêu chí",
   acceptance_lane: "Nghiệm thu độc lập (thay kiểm thử theo tiêu chí)", ux: "Xem lại giao diện (chỉ khi viết mã song song)" };
 export const settingLabel = name => settings[name] ?? name;
+const settingHints = { execution: "Để Harness chọn: nhiều agent viết song song khi nhanh hơn ít nhất 25%, không thì một agent viết lần lượt." };
+export const settingHint = name => settingHints[name] ?? "";
 const settingValues = { true: "Có", false: "Không", owner: "Chủ dự án", agent: "Agent tự quyết", serial: "Lần lượt, một agent",
-  parallel: "Song song, nhiều agent", auto: "Tự chọn sau khi lập kế hoạch" };
+  parallel: "Song song, nhiều agent", auto: "Để Harness chọn khi có kế hoạch" };
 export const settingValue = value => settingValues[value] ?? String(value);
 const signs = { change_scope: "Phạm vi sửa", database: "Database", access: "Quyền xem, sửa", existing_behavior: "Hành vi đang có",
   concurrency: "Thao tác cùng lúc", open_questions: "Câu hỏi còn mở" };
@@ -72,10 +74,14 @@ export const operationLabel = status => operations[status] ?? status;
 export function roleLabel(role = "") {
   const name = (role ?? "").replace(/^phase-/, "");
   if (name.startsWith("reviewer-scope")) return "Agent xét phạm vi";
+  const group = /^(reviewer-)?qa(?:-g(\d+))?$/.exec(name);
+  if (group) return (group[1] ? "Reviewer kiểm thử" : "Agent kiểm thử") + (group[2] ? " nhóm " + group[2] : "");
+  if (name === "reviewer-final") return "Reviewer cuối";
+  if (name === "reviewer-base") return "Reviewer phần nền";
+  if (name === "reviewer-ux") return "Reviewer giao diện";
   if (name.startsWith("reviewer") || name === "acceptance-reviewer") return "Agent đánh giá";
   if (name.startsWith("agent-")) return "Agent " + name.slice(6);
   if (name.startsWith("acceptance")) return "Agent nghiệm thu";
-  if (name.startsWith("qa")) return "Agent kiểm thử";
   return { refiner: "Agent soạn yêu cầu", designer: "Agent thiết kế", planner: "Agent lập kế hoạch", base: "Agent phần nền",
     integration: "Agent tích hợp", ux: "Agent giao diện" }[name] ?? "Agent " + name;
 }
@@ -93,6 +99,82 @@ const steps = {
   requirement_json: ["đang chuyển bản yêu cầu thành dữ liệu truy vết", "Chuyển xong bản yêu cầu thành dữ liệu truy vết"],
   design_draft: ["đang đọc mã nguồn và viết bản thiết kế", "Viết xong bản thiết kế"],
   design_json: ["đang chuyển thiết kế thành dữ liệu truy vết", "Chuyển xong thiết kế thành dữ liệu truy vết"],
+  plan: ["đang lập kế hoạch", "Lập xong kế hoạch"],
+  base: ["đang viết phần nền", "Viết xong phần nền"],
+  test_first: ["đang viết test trước khi viết mã", "Viết xong test trước khi viết mã"],
+  group: ["đang viết mã nguồn", "Viết xong mã nguồn"],
+  reasons: ["đang nêu lý do sửa thêm file", "Nêu lý do sửa thêm file"],
+  "reviewer-scope": ["đang xét những file sửa ngoài phạm vi được giao", "Xét file sửa thêm"],
+  "reviewer-base": ["đang đánh giá phần nền", "Đánh giá phần nền"],
+  base_recheck: ["đang xem lại phần nền sau khi sửa", "Xem lại phần nền sau khi sửa"],
+  integration: ["đang viết test tích hợp", "Viết xong test tích hợp"],
+  "reviewer-final": ["đang đánh giá toàn bộ thay đổi", "Đánh giá toàn bộ thay đổi"],
+  finding_tests: ["đang viết test tái hiện lỗi reviewer nêu", "Viết xong test tái hiện lỗi reviewer nêu"],
+  finding_recheck: ["đang xem lại các lỗi đã sửa", "Xem lại các lỗi đã sửa"],
+  qa: ["đang viết và chạy test kịch bản", "Viết xong test kịch bản"],
+  qa_review: ["đang chấm bằng chứng kiểm thử", "Chấm bằng chứng kiểm thử"],
 };
-export const doing = turn => steps[turn.step]?.[0] ?? "đang làm việc";
-export const done = turn => steps[turn.step]?.[1] ?? "Xong một lượt";
+const parts = { 1: ["đang viết test cho API", "Viết xong test cho API"], 2: ["đang viết test cho giao diện", "Viết xong test cho giao diện"] };
+const causes = { scope_rejected: "các file bị từ chối", own_gate_failed: "lỗi Harness kiểm ra", integration_gate_failed: "lỗi khi gộp mã",
+  integration: "lỗi khi kiểm toàn bộ", reviewer: "theo góp ý của reviewer" };
+const words = turn => turn.step === "integration" && parts[turn.part]
+  || turn.step === "fix" && [`đang sửa ${causes[turn.cause] ?? "lỗi"}`, `Sửa xong ${causes[turn.cause] ?? "lỗi"}`] || steps[turn.step];
+export const doing = turn => words(turn)?.[0] ?? "đang làm việc";
+export const done = turn => words(turn)?.[1] ?? "Xong một lượt";
+
+// What a Phase 4 turn came to, read from the journal; "" when the journal says nothing more.
+export function outcome(turn) {
+  if (turn.cut_off) return "bị ngắt giữa chừng";
+  if (turn.step === "reviewer-scope") return turn.rejected ? `từ chối ${turn.rejected} trên ${turn.total} file`
+    : [turn.total && `đồng ý ${turn.total} file`, turn.tests && `đồng ý sửa ${turn.tests} test đã khóa`].filter(Boolean).join(", ");
+  if (turn.step === "reviewer-final" && turn.found != null) return turn.found ? `nêu ${turn.found} lỗi` : "không nêu lỗi nào";
+  if (turn.step === "finding_recheck" && turn.total) return `${turn.passed}/${turn.total} lỗi đã ổn`;
+  if (turn.step === "qa" && turn.total) return turn.result === "rejected" ? "chưa nhận, có chỗ sai quy định" : `tự báo đạt ${turn.passed}/${turn.total} kịch bản`;
+  if (turn.step === "qa_review" && turn.total) return `${turn.passed}/${turn.total} kịch bản đạt`;
+  return "";
+}
+export const wentWrong = turn => turn.cut_off || turn.rejected > 0 || turn.found > 0 || turn.result === "rejected"
+  || (["finding_recheck", "qa", "qa_review"].includes(turn.step) && turn.passed < turn.total);
+
+const failures = { typecheck: "lỗi kiểu dữ liệu", unit: "test đơn vị hỏng", frontend_build: "không build được web",
+  migrate_and_seed: "không dựng được database", service_health: "API hoặc web không chạy lên", runtime_probe: "API hoặc web không trả lời đúng",
+  api_database_integration: "test API hỏng", browser_e2e: "test giao diện hỏng" };
+const failure = event => failures[event.failed_stage] ?? event.failed_stage ?? "chưa đạt";
+// One finding of the Harness: [what it says, whether it is good].
+export function checkText(event) {
+  const ok = event.result === "passed", who = roleLabel(event.agent);
+  return {
+    turn: () => event.result === "queued" ? [`Kiểm kết quả của ${who}: đạt`, true] : event.result === "no_changes" ? [`${who} không đổi gì`, true]
+      : [`Kiểm kết quả của ${who}: ${event.result === "scope_rejected" ? "sửa file không được phép" : failure(event)}`, false],
+    extra_files: () => [`Ghi lại ${event.files} file ${who} sửa thêm, reviewer cuối sẽ xét`, true],
+    merge: () => event.result === "merged" ? [`Gộp mã của ${who} rồi kiểm lại: đạt`, true] : [`Gộp mã của ${who}: ${failure(event)}`, false],
+    test_first: () => ok ? ["Kiểm test viết trước: đạt", true] : ["Kiểm test viết trước: chưa chạy được, cần sửa", false],
+    pipeline: () => [`Kiểm toàn bộ${event.attempt > 1 ? " lần " + event.attempt : ""}: ${ok ? "đạt" : failure(event)}`, ok],
+    finding: () => event.test === "red" ? [ok ? `Test không tái hiện được lỗi ${event.finding}` : `Test đã tái hiện được lỗi ${event.finding}`, !ok]
+      : event.test === "coverage" ? [`Test bổ sung cho ${event.finding}: ${ok ? "đạt" : "hỏng"}`, ok]
+        : [`Chạy lại test của lỗi ${event.finding}: ${ok ? "đạt, lỗi đã sửa" : "vẫn hỏng"}`, ok],
+    qa_groups: () => [`Chia ${event.scenarios} kịch bản thành ${event.groups} nhóm`, true],
+    qa_run: () => [`Chạy lại toàn bộ test kịch bản: ${ok ? "đạt" : "có test hỏng"}`, ok],
+  }[event.check]?.() ?? [event.check, ok];
+}
+
+// Nobody but the Harness works: what it does follows from the last thing the journal recorded.
+export function harnessDoing(last) {
+  const whole = "Harness đang kiểm toàn bộ: dựng database, API, web rồi chạy mọi test";
+  const { event, stage } = last ?? {};
+  if (event === "PipelineFinished" && last.result === "failed" && last.browser_only && last.attempt === 1)
+    return "Harness đang kiểm lại toàn bộ lần 2, vì lần 1 có test giao diện hỏng và cần biết có phải lỗi chập chờn không";
+  if (event === "StageStarted") return { S3: "Harness đang chuẩn bị thư mục cho agent viết mã", SQ: "Harness đang chuẩn bị môi trường kiểm thử" }[stage]
+    ?? (stage === "S6" ? "Harness đang viết báo cáo" : "Harness đang chuẩn bị công đoạn này");
+  if (event === "StageFinished") return "Harness đang chuyển sang công đoạn tiếp theo";
+  if (event === "MergeStarted") return "Harness đang gộp mã và kiểm lại";
+  if (stage === "SQ") {
+    if (event === "QaReview") return whole;
+    if (["QaTurnChecked", "QaBrowserQueue", "QaResources"].includes(event)) return "Harness đang chạy lại toàn bộ test kịch bản để lấy bằng chứng";
+    if (event === "QaEvidenceRun") return "Harness đang chuẩn bị bằng chứng cho reviewer";
+  }
+  if (event === "TurnMeasured") return "Harness đang kiểm kết quả agent vừa làm";
+  if (stage === "S5" && event === "MergeFinished") return "Harness đang chạy test của các lỗi reviewer nêu";
+  if ((stage === "S4" && event === "MergeFinished") || (stage === "S5" && ["FindingDisposition", "FinalReview"].includes(event))) return whole;
+  return "Harness đang kiểm tra và chuẩn bị bước tiếp theo";
+}

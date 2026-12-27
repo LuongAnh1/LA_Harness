@@ -47,12 +47,16 @@ def reviewer_base_packet(units: Sequence[str], diff_ref: str, *, test_first_ref:
 
 def reviewer_final_packet(
     plan_ref: str, diff_ref: str, pipeline_ref: str, *, test_first_ref: str | None = None,
+    extra_files: Sequence[tuple[str, str]] = (),
 ) -> str:
     return "\n".join([
         "# reviewer-final", "", "Read-only review. Do not change any file.",
         "Read the approved Requirement and Design in `docs/sdlc-local/`.",
         f"Review the Plan in `{plan_ref}`, the full diff in `{diff_ref}` and the pipeline result in `{pipeline_ref}`.",
         *_review_test_first(test_first_ref),
+        *(["The coding agent also changed these files, which the Plan did not give it. Nobody has judged them yet. Report "
+           "one only if the change is not needed for this use case or harms other behavior.",
+           *(f"- `{path}`: {why}" for path, why in extra_files)] if extra_files else []),
         "Return `none` or a `## Findings` section with this table. Cite approved unit and Requirement/Design IDs.",
         "", "| F-n | Units | Requirement/Design ID | Problem | Evidence |",
         "| --- | --- | --- | --- | --- |", "",
@@ -147,6 +151,11 @@ def finding_recheck_packet(findings, fixes, *, rejections, coverage, dispute_con
                      f"cases {'; '.join(row['tests']) or 'none'}; latest Harness observation {row['status']}.")
         if row.get("log_ref"):
             lines.append(f"  - Latest recorded result: {row['log_ref']}")
+        if row.get("still_red"):
+            lines.append("  - The Harness ran this test again after the repair and it still fails. Read the result, the test and "
+                         "the repair. Choose repair_test if the test demands more than the approved contract, or one way of "
+                         "meeting it that a correct product may do differently. Choose repair_product if a user still does "
+                         "not get the approved behavior.")
     return "\n".join([*lines, "", "| F-n | Decision | Units | Tests | Evidence |", "| --- | --- | --- | --- | --- |"])
 
 

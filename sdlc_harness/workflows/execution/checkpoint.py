@@ -166,7 +166,8 @@ class _CheckpointStage:
         lines += ["", "## Scope and integration", ""]
         for extension in report["scope_extensions"]:
             for path, evidence in extension.get("evidence", {}).items():
-                lines.append(f"- {extension['agent_id']} extended {path} · {evidence['reason']}")
+                lines.append(f"- {extension['agent_id']} extended {path} · "
+                             + (evidence.get("reason") or f"{evidence['why']} (the agent's reason, left to the final review)"))
         for rejected in report["scope_rejections"]:
             for cause in rejected["causes"]:
                 lines.append(f"- {rejected['agent_id']} · {cause['cause']} · {cause['file']}")

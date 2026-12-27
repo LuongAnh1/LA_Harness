@@ -184,7 +184,7 @@ Mọi lệnh dưới đây nhận `--run-id <run> --runtime-root "$SDLC_RUNTIME_
 | Chọn cách chạy sau bản nháp Requirement | `choose-run-setup --choice proposal\|default --chosen-by owner`, hoặc tự chỉnh: `--choice custom --route full\|final_review --set design_reviews=1 --set stop_plan=false` (mục không nêu giữ giá trị của kiểu đó; kiểu `one_turn` chưa chạy được) |
 | Trả lời câu hỏi Phase 1 | `answer-markdown-questions --answered-by owner --answer Q-1=... [--answer Q-2=...]` (câu bỏ trống lấy phương án đề xuất) |
 | Mỗi checkpoint | `approve-checkpoint --checkpoint-id <id>` |
-| Chạy tiếp | `continue-run` (mỗi lệnh chạy một công đoạn, cũng là lối tiếp tục của run đang dở) |
+| Chạy tiếp | `continue-run` (chỉ cần khi run bị dừng hoặc bị ngắt; bình thường Harness tự đi tiếp tới điểm duyệt sau) |
 | QA lại | `rerun-qa --reason ... [--from-commit <sha trước SQ>]` (epoch SQ/SA mới); `rerun-qa-review --reason ...`; `rerun-ux --reason ... [--from-commit <sha>]` |
 | Chạy tiếp sau khi dừng | `resume-execution --reason ...` (run `blocked` không do ngân sách); `acceptance-lane --resume` cho luồng nghiệm thu |
 | Làm lại | `restart-plan --reason ...`, `restart-execution --reason ...` (cất kết quả cũ vào `runs/<run>/audit/`) |

@@ -138,7 +138,7 @@ class ApplicationService:
                 )
                 response = self._execute_unlocked(command, settings=run_settings, state=state)
                 if name in _FORWARD_COMMANDS:
-                    response = self._pass_skipped_approvals(store, run_id, run_settings, response)
+                    response = self._go_on(store, run_id, run_settings, response)
                 return self._project_run_response(state=state, response=response)
         if name == "acceptance-lane":
             # The lane owns its own lock and must be able to run alongside the main workflow.
@@ -247,14 +247,18 @@ class ApplicationService:
             HOC_PLAN: HocPlanWorkflow, PHASE_HOC: HocExecutionWorkflow,
         }
 
-    def _pass_skipped_approvals(
+    def _go_on(
         self, store: RuntimeStore, run_id: str, settings: Settings, response: dict[str, object],
     ) -> dict[str, object]:
-        """Go through every approval the owner switched off when choosing how to run, by the same step an approval
-        takes, and keep on record that the run setup passed it and not the owner."""
+        """Carry the run on until somebody is needed: through the stages of Phase 4, and through every approval the
+        owner switched off when choosing how to run, by the same step an approval takes, keeping on record that the
+        run setup passed it and not the owner. An error or a stop request leaves `last_error` and ends the way."""
 
         while True:
             state = store.read_state(run_id)
+            if state.get("status") == "hoc_executing" and not state.get("last_error"):
+                response = HocExecutionWorkflow(settings).continue_execution(run_id=run_id)
+                continue
             checkpoint = state.get("pending_checkpoint") or {}
             stop, node = _APPROVAL_SWITCHES.get(checkpoint.get("type")), node_for_run(state)
             if stop is None or node is None or node.approve is None or run_values(state, settings)[stop]:

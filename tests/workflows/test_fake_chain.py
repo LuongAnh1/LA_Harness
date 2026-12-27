@@ -268,8 +268,8 @@ def test_a_final_review_run_waits_for_the_owner_only_at_the_questions_and_the_re
     chain.checkpoint(response, "waiting_requirement_clarification", "requirement_markdown_questions",
                      progressing=("requirement_drafting",))
     response = chain.execute("answer-markdown-questions", answers={"Q-1": "updated", "Q-2": ""}, answered_by="owner")
-    pending = chain.checkpoint(response, "waiting_hoc_execution_review", "hoc_execution_review",
-                               progressing=("design_investigating", "implementation_planning", "hoc_executing"))
+    # One command carries the run through every stage; nobody has to start the next one.
+    pending = chain.checkpoint(response, "waiting_hoc_execution_review", "hoc_execution_review")
     roles = [role for role, _, _ in chain.worker.calls]
     assert "reviewer-base" not in roles and {"base", "agent-1", "integration", "reviewer-final"} <= set(roles)
     assert all(task.startswith("Note on this run: the requirements and the design did not") for _, task, _ in chain.worker.calls)
@@ -286,6 +286,26 @@ def test_a_final_review_run_waits_for_the_owner_only_at_the_questions_and_the_re
 
     response = chain.execute("approve-checkpoint", checkpoint_id=pending["checkpoint_id"])
     assert response["status"] == "hoc_execution_approved"
+
+
+@pytest.mark.parametrize("code", ["run_stop_requested", "llm_transport_failed"])
+def test_a_stop_between_two_stages_is_kept_and_continue_run_goes_on(chain, monkeypatch, code):
+    response = chain.execute("choose-run-setup", choice="custom", route="final_review", values={"qa": "false"}, chosen_by="owner")
+    chain.checkpoint(response, "waiting_requirement_clarification", "requirement_markdown_questions",
+                     progressing=("requirement_drafting",))
+    run, stages = hoc_execution.run_hoc_execution, []
+
+    def stop_before_the_second_stage(ctx):
+        stages.append(ctx)
+        if len(stages) == 2:
+            raise HarnessError(code, "Stopped here.")
+        return run(ctx)
+
+    monkeypatch.setattr(hoc_execution, "run_hoc_execution", stop_before_the_second_stage)
+    response = chain.execute("answer-markdown-questions", answers={"Q-1": "updated", "Q-2": ""}, answered_by="owner")
+    assert response["status"] == "hoc_executing" and len(stages) == 2
+    assert json.loads((chain.run_dir / "state.json").read_bytes())["last_error"]["error_code"] == code
+    chain.checkpoint(chain.execute("continue-run"), "waiting_hoc_execution_review", "hoc_execution_review")
 
 
 def test_an_approval_that_fails_to_pass_is_left_to_the_owner(chain, monkeypatch):

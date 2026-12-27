@@ -1,5 +1,5 @@
 import { empty, fileLink, href, html, number, panelBodies, panelTabs, pickPanel, previewOf, table, time } from "./format.js";
-import { budgetLabel, checkpointLabel, commandLabel, operationLabel, routeLabel, settingLabel, settingValue, signLabel, statusLabel } from "./labels.js";
+import { budgetLabel, checkpointLabel, commandLabel, operationLabel, routeLabel, settingHint, settingLabel, settingValue, signLabel, statusLabel } from "./labels.js";
 import { loadReview, reviewPanels, reviewStatList, reviewStats } from "./review.js";
 
 const afterApproval = {
@@ -10,7 +10,7 @@ const afterApproval = {
   hoc_execution_review: "Lần chạy hoàn thành, không gọi thêm agent.",
 };
 const shortActions = {
-  continue_run: "Chạy công đoạn tiếp theo. Gọi agent thật, có thể lâu.",
+  continue_run: "Chạy tiếp tới lần cần chủ dự án quyết định. Gọi agent thật, có thể lâu.",
   rerun_qa: "Chạy lại kiểm thử từ commit đã chọn.",
   rerun_ux: "Chạy lại phần giao diện từ commit đã chọn.",
   resume_execution: "Cho phép thực thi tiếp, sau đó bấm Chạy tiếp.",
@@ -118,7 +118,7 @@ function setupSettings(cp, offer, picked, draft) {
   return html`<fieldset class="setup-settings" data-setup="${offer.key}" ${offer.key === picked.key ? "" : "hidden"}><legend>Cấu hình của lần chạy này</legend>
     ${Object.entries(offer.setup.values).map(([name, value]) => {
       const field = `setup-${offer.key}-${name}`, current = draft.get(field) ?? String(value);
-      return html`<label for="${field}"><span>${settingLabel(name)}${reasons[name] ? html`<small>Agent đổi: ${reasons[name]}</small>` : ""}</span>
+      return html`<label for="${field}"><span>${settingLabel(name)}${reasons[name] ? html`<small>Agent đổi: ${reasons[name]}</small>` : ""}${settingHint(name) ? html`<small>${settingHint(name)}</small>` : ""}</span>
         <select id="${field}" name="${field}">${cp.options[name].map(o => html`<option value="${o}" ${String(o) === current ? "selected" : ""}>${settingValue(o)}</option>`)}</select></label>`;
     })}</fieldset>`;
 }
@@ -160,7 +160,7 @@ function shortForm(action, draft, disabled, error, pending, reruns) {
   return html`<form class="sheet" data-action="${action}"><h2>${commandLabel(action)}</h2><p>${shortActions[action]}</p>${processLabel(pending, action)}
     ${reruns[action] ? html`<label>Commit bắt đầu<select name="commit-${action}" id="commit-${action}">
       <option value="">Giữ mã như hiện tại</option>${reruns[action].commits.map(c => html`<option value="${c.sha}"
-        ${c.valid ? "" : "disabled"} ${draft.get("commit-" + action) === c.sha ? "selected" : ""}>${c.short} · ${c.subject} · ${time(c.committed_at)}${c.valid ? "" : " · " + c.reason}</option>`)}</select></label>${reruns[action].error ? html`<p role="alert">${reruns[action].error}</p>` : ""}` : ""}
+        ${c.valid ? "" : "disabled"} ${draft.get("commit-" + action) === c.sha ? "selected" : ""}>${c.short} · ${c.subject} · ${time(c.committed_at)}${c.valid ? "" : " · " + c.reason}</option>`)}</select></label>${reruns[action].loading ? html`<p class="muted">Đang tải danh sách commit…</p>` : ""}${reruns[action].error ? html`<p role="alert">${reruns[action].error}</p>` : ""}` : ""}
     ${action === "adjust_budget" ? html`<label>Loại sửa<select name="budget_id" id="budget_id">${budgets.map(b =>
       html`<option value="${b}" ${b === (draft.get("budget_id") ?? budgets[0]) ? "selected" : ""}>${budgetLabel(b)}</option>`)}</select></label>
       <label>Giới hạn mới<input type="number" id="limit" name="limit" min="0" step="1" required value="${draft.get("limit") ?? ""}"></label>` : ""}
@@ -275,16 +275,7 @@ export async function actionsTab(ctx, header, request, refresh) {
   // Operations and rerun commits belong to this server's own runtime root.
   const [pending, history] = await Promise.all([ctx.json(ctx.base + "/hoc/pending"),
     header.writable ? ctx.json(ctx.base + "/operations?limit=10") : { operations: [] }]);
-  const reruns = Object.fromEntries(await Promise.all(["qa", "ux"]
-    .filter(kind => header.writable && pending.allowed_next_actions.includes("rerun_" + kind))
-    .map(async kind => {
-      try {
-        return ["rerun_" + kind, await ctx.json(ctx.base + "/hoc/rerun-commits?kind=" + kind)];
-      } catch (err) {
-        ctx.check();
-        return ["rerun_" + kind, { available: false, commits: [], error: err.message }];
-      }
-    })));
+  const kinds = ["qa", "ux"].filter(kind => header.writable && pending.allowed_next_actions.includes("rerun_" + kind));
   const cp = pending.pending_checkpoint;
   const review = cp?.checkpoint_id ? await loadReview(ctx, cp) : null;
   ctx.check();
@@ -296,6 +287,27 @@ export async function actionsTab(ctx, header, request, refresh) {
     state.panel = null;
     state.checkpoint = checkpoint;
   }
+  // Git needs seconds to say which commits a rerun may start from; the owner's decision must not wait for that.
+  const version = [header.updated_at, ...kinds].join();
+  const known = state.reruns?.version === version;
+  const draw = reruns => drawActions({ ctx, header, request, refresh, pending, history, review, state, checkpoint, reruns });
+  draw(known ? state.reruns.lists : Object.fromEntries(kinds.map(kind => ["rerun_" + kind, { available: false, commits: [], loading: true }])));
+  if (known || !kinds.length) return;
+  const lists = Object.fromEntries(await Promise.all(kinds.map(async kind => {
+    try {
+      return ["rerun_" + kind, await ctx.json(ctx.base + "/hoc/rerun-commits?kind=" + kind)];
+    } catch (err) {
+      ctx.check();
+      return ["rerun_" + kind, { available: false, commits: [], error: err.message }];
+    }
+  })));
+  ctx.check();
+  if (!Object.values(lists).some(list => list.error)) state.reruns = { version, lists };
+  draw(lists);
+}
+
+function drawActions({ ctx, header, request, refresh, pending, history, review, state, checkpoint, reruns }) {
+  const cp = pending.pending_checkpoint, draft = state.draft;
   const refreshRun = () => {
     if (location.hash.split(/[/?]/)[2] === ctx.id) refresh();
   };

@@ -446,7 +446,7 @@ def _package_manager(prog, args, lowered, ctx, depth):
         return None
     if re.fullmatch(r"dev|start|preview|serve", script, re.IGNORECASE):
         return "server"
-    if re.fullmatch(r"db:\S*|seed|test:e2e|e2e|verify\S*", script, re.IGNORECASE):
+    if re.fullmatch(r"db:(?!generate$)\S*|seed|test:e2e|e2e|verify\S*", script, re.IGNORECASE):
         return "database change"
     return None
 

@@ -23,6 +23,7 @@ from ..storage.runtime import TERMINAL_STATUSES
 from ..workspaces.agent_worktrees import AgentWorktrees
 from ..workflows.execution.workflow import HocExecutionWorkflow
 from ..workflows.retirement import retired_contract_pins
+from .execution_story import during, execution_story, instant as _instant, running
 from .read_service import DEFAULT_RUN_LIMIT, _sanitize_value, _validated_identifier, _validated_limit
 
 
@@ -244,23 +245,26 @@ _STEPS = {
 }
 _PROGRESS_EVENTS = {"workflow_created", "workflow_state_changed", "checkpoint_opened", "checkpoint_approved",
                     "hoc_execution_stopped"}
-_PROGRESS_LIMIT = 80
+_PROGRESS_LIMIT = 200
 
 
-def _sent_turns(run):
+def _execution_story(run):
+    return execution_story(row for _, row in _rows(run, _JOURNAL))
+
+
+def _sent_turns(run, story):
     """Turns whose prompt was stored, oldest first; one role never runs two turns at once."""
     turns = []
     for row in _turns(run).values():
         if prompt := row["files"].get("prompt.txt"):
             path = _path(run, prompt)
             heading = re.search(r"^# (.+?)\s*$", _bytes(path)[:4096].decode("utf-8", errors="ignore"), re.MULTILINE)
-            turns.append({"id": row["id"], "role": row["role"], "files": row["files"], "started": path.stat().st_mtime,
-                          "step": _STEPS.get(heading[1]) if heading else None})
+            started = path.stat().st_mtime
+            step = {"step": "plan" if row["role"] == "phase-planner" else _STEPS.get(heading[1]) if heading else None}
+            if not row["role"].startswith("phase-"):
+                step = during(story["turns"], row["role"], started) or running(story, row["role"])
+            turns.append({**step, "id": row["id"], "role": row["role"], "files": row["files"], "started": started})
     return sorted(turns, key=lambda turn: turn["started"])
-
-
-def _instant(text):
-    return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
 
 
 def _turn_of_call(turns, event):
@@ -645,16 +649,20 @@ class HocReadService:
         """What the run is doing now, what each phase produced and the dated story of the run."""
         run = self._find(run_id)
         state = _json(run, "state.json")
-        sent, by_role = _sent_turns(run), {}
+        execution = _execution_story(run)
+        sent, by_role = _sent_turns(run, execution), {}
         for turn in sent:
             by_role.setdefault(turn["role"], []).append(turn)
         phases = {p: {"status": _phase_status(state, p), "facts": _phase_facts(run, p), **_total()} for p in _PHASES}
-        story, counts, opened = [], {}, {}
+        story, counts, opened = list(execution["checks"]), {}, {}
         skipped = list((state.get("run_setup") or {}).get("skipped_approvals", []))
         for _, event in _rows(run, "events.jsonl"):
             data, at = event.get("data") or {}, event.get("timestamp")
             if event.get("type") in _PROGRESS_EVENTS:
-                story.append({"at": at, "type": event["type"], "status": event.get("status"),
+                # A closed checkpoint belongs to the phase that opened it, though the run is already in the next one.
+                checkpoint = data.get("checkpoint_type")
+                phase = "requirement" if checkpoint == "run_setup" else _phase(checkpoint or event.get("phase") or "")
+                story.append({"at": at, "type": event["type"], "status": event.get("status"), "phase": phase,
                               "previous_status": data.get("previous_status"), "checkpoint_type": data.get("checkpoint_type")})
                 if event["type"] == "checkpoint_opened":
                     opened[data.get("checkpoint_id")] = story[-1]
@@ -667,8 +675,9 @@ class HocReadService:
                 if phase:
                     _add(phases[phase], data)
                 turn = _turn_of_call(sent, event) or {}
-                step = turn.get("step")
-                row = {"at": at, "type": "turn", "role": role, "step": step, "turn_id": turn.get("id"), "phase": phase,
+                told = (during(execution["turns"], role, _instant(at)) if phase == "execution" else None) or {"step": turn.get("step")}
+                step = told["step"]
+                row = {**told, "at": at, "type": "turn", "role": role, "turn_id": turn.get("id"), "phase": phase,
                        "seconds": data.get("duration_seconds")}
                 if step in ("requirement_review", "requirement_answer_review"):
                     row["verdict"] = _verdict(run, turn)
@@ -681,9 +690,13 @@ class HocReadService:
                 turn = turns[-1]
                 commands = turn["files"].get("commands.jsonl")
                 done = sum(row.get("event") == "item.completed" for _, row in _rows(run, commands)) if commands else 0
-                active.append({"role": role, "step": turn["step"], "turn_id": turn["id"], "commands": done,
+                active.append({**{key: turn.get(key) for key in ("step", "part", "cause")}, "role": role, "turn_id": turn["id"], "commands": done,
                                "started_at": datetime.fromtimestamp(turn["started"], timezone.utc).isoformat()})
-        return self._public({"active": active, "phases": phases, "story": story[-_PROGRESS_LIMIT:],
+        story.sort(key=lambda row: (_instant(row["at"]) if row["at"] else 0, row["type"] == "check"))
+        for row in story:
+            if row["phase"] == "execution" and not row.get("stage") and row["at"]:
+                row["stage"] = next((stage for start, stage in reversed(execution["stages"]) if start <= _instant(row["at"])), None)
+        return self._public({"active": active, "phases": phases, "last": execution["last"], "story": story[-_PROGRESS_LIMIT:],
                              "earlier": max(0, len(story) - _PROGRESS_LIMIT)})
 
     def _run_prefixes(self, run):
@@ -804,9 +817,9 @@ class HocReadService:
         measurements = [e["data"] for e in _calls(run) if e["data"].get("turn_id") == turn_id]
         if len(measurements) == 1:
             result["measurement"] = measurements[0]
-        sent = _sent_turns(run)
+        sent = _sent_turns(run, _execution_story(run))
         if turn := next((t for t in sent if t["id"] == turn_id), None):
-            result.update(step=turn["step"], started_at=datetime.fromtimestamp(turn["started"], timezone.utc).isoformat(),
+            result.update(turn, started_at=datetime.fromtimestamp(turn["started"], timezone.utc).isoformat(),
                           verdict=_verdict(run, turn), output=_turn_output(run, turn, sent),
                           active=turn is [t for t in sent if t["role"] == turn["role"]][-1]
                           and _lock_held(_path(run.parent.parent, f"locks/codex-{run.name}-{turn['role']}.lock")))

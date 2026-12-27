@@ -119,6 +119,9 @@ class FakeWorker:
             # N6: the old seed rule ("never undo what users have since done") drove seed rewrites UC4 never asked for.
             assert "undo or remove what users have since done" not in flat
             assert "must never delete or change records that users created" in flat
+            # UC5: the Design rewrote the seed and gathered every unit test in one unit, though no criterion asked for either.
+            assert "Leave the seed script as it is unless a requirement needs demo data" in flat
+            assert "smallest change to this repository" in flat and "belongs to the Files of the unit whose behavior it checks" in flat
             design.write_text(UNFRAMED, encoding="utf-8")
             self.self_check(task, 1)  # r5 P9: the Designer sees the frame issues in its own turn.
         elif "checked the frame of your design" in task:

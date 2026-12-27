@@ -308,6 +308,7 @@ def turn_packet(
     test_first_step: Mapping[str, object] | None = None,
     test_first_locked: Collection[str] = (),
     repair_requests: Sequence[Mapping[str, object]] = (),
+    generate: tuple[str, Sequence[str]] | None = None,
 ) -> str:
     """Render a normal, fix, or test-first turn.
 
@@ -416,6 +417,9 @@ def turn_packet(
     commands = (("unit", unit),) if test_step else (("typecheck", typecheck), ("unit", unit))
     lines += [f"- {stage} argv `{json.dumps(list(argv), ensure_ascii=False)}`"
               for stage, argv in commands]
+    if generate and generate[0] in scope and not test_step:
+        lines.append(f"- After you change `{generate[0]}`, before typecheck: argv `{json.dumps(list(generate[1]))}`. "
+                     "It rewrites the generated source, which Git ignores.")
     lines.append(_FORBIDDEN_RULE)
     if test_step:
         lines += [
@@ -441,7 +445,7 @@ def turn_packet(
         lines += [
             "", "If you need to edit outside the write scope, keep the changes and add a `## Out of scope` table "
             "with columns `| File | Why |` before the last line. List each outside file and its reason using plain paths.",
-            "A reviewer decides before anything is committed. " + (
+            "A reviewer judges each of them. " + (
                 "For this repair, explain necessary edits to other agents' files for review of this turn's diff."
                 if repair_requests else
                 "No agent has started yet: the gate runs typecheck and unit tests on the whole repository, so you may "
