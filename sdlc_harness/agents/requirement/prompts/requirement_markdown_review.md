@@ -8,7 +8,8 @@ quoted, every clause covered by a criterion, files cited), so judge the meaning:
 1. Each acceptance criterion states what its covered clauses actually require. Its API and Web parts make fixed
    behavior testable now and point to the question that decides any conditional outcome.
 2. Each observable decision left open in a concrete use-case scenario has a `human_required` question. Ask about
-   externally visible behavior, such as what is accepted or refused, what is shown, or who may act. An open decision is
+   externally visible behavior, such as what is accepted or refused, what is shown, or who may act. Mere wording (a
+   label, the text of a message, demo content) may be an `agent_default` with its default instead. An open decision is
    ready for the owner when the question says where it applies, its options cover the relevant cases, and the affected
    criteria refer to it consistently. Where questions interact, check that their conditions and precedence make the
    outcome clear for each relevant case once the owner answers. Treat a draft with such open decisions as ready when

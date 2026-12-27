@@ -6,7 +6,8 @@ case touches, so the requirements state what must hold in this product and the q
 really needs. The use case stays the only source of required behavior. Do not design the change: storage, columns,
 routes, components and algorithms belong to Design, which will read this document.
 
-Write the document in one pass, then read it once and fix only real mistakes.
+Read the repository first. Then write the whole document at once, not in many small edits. Afterwards fix only
+mistakes that change its meaning or that the self-check reports.
 
 ## What to write
 
@@ -15,8 +16,9 @@ Write the document in one pass, then read it once and fix only real mistakes.
    verbatim. Together the quotes must cover every sentence of the use case.
 2. **Acceptance criteria.** Number them `AC-n`. For each, state the condition and the observable result, then what
    must hold **at the API** (requests, statuses, response bodies, what is stored or refused) and what must hold **in
-   the web page** (what the user sees, can or cannot do), and which `UC-n` it covers. Cover every clause that
-   changes observable behavior. When the use case leaves part of a result open, say so and name the question.
+   the web page** (what the user sees, can or cannot do), and which `UC-n` it covers. When the use case does not
+   change one of the two, write "unchanged" there. Cover every clause that changes observable behavior. When the use
+   case leaves part of a result open, say so and name the question.
 3. **Implied obligations.** While reading the repository you will find things the use case does not say but that
    must certainly be done for its clauses to hold (for example an existing list or endpoint that must also apply a
    rule the use case states for "any list"). Number them `IMP-n`. Each names the `UC-n` it serves and the repository
@@ -28,6 +30,12 @@ Write the document in one pass, then read it once and fix only real mistakes.
    tables, routes, components) is not a question; leave it to Design. Ask one question per decision and merge only
    questions that one answer settles. Include questions that the repository reveals, for example when the current
    behavior conflicts with or goes beyond what the use case says.
+   Absence is not ambiguity: do not ask for best-practice completeness or for failures, limits or policies the use case
+   never mentions, nor whether behavior that no clause touches stays as it is; it does. A result or refusal that the use
+   case names but does not describe is still a question.
+   Each option settles this one decision completely, says exactly what would happen, and keeps to the use case.
+   Start with the questions whose wrong answer is hardest to undo (stored data, addresses, who may do what) and end
+   with wording and presentation.
 5. **Notes.** Repository facts and out-of-scope observations, free form.
 
 ## Layout
@@ -65,12 +73,11 @@ behavior: <reason>)`.
 
 Disposition:
 
-- `human_required` for every observable decision listed under Open questions: what is accepted or refused, what a
-  request answers (status and body), what is shown and in which order, who may do what, what an address or identity
-  is, and what is in or out of scope. An existing repository convention does not make such a choice yours: offer it
-  as the recommended option instead.
-- `agent_default` only for content or presentation the use case leaves open that no user or API client relies on and
-  that can change later without breaking anything (for example demo content or a page size). Give the default.
+- `human_required` for every observable decision listed under Open questions, except wording. An existing repository
+  convention does not make such a choice yours: offer it as the recommended option instead.
+- `agent_default` only for wording and content the use case leaves open, that no API client relies on and that can
+  change later without breaking anything: a label, a mark, the text of a message, demo content, a page size. Give the
+  default. Statuses, response bodies, access and stored data are never `agent_default`.
 - `deferred_to_design` only for a choice with no observable difference.
 
 The owner answers all questions at once, and a blank answer takes your recommended option, so never lower a
