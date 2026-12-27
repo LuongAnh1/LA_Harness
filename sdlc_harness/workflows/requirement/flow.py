@@ -615,8 +615,8 @@ class _MarkdownFlow:
         def call(prompt: str) -> tuple[LlmCompletion, dict[str, object], tuple[str, ...]]:
             self.worker.remove(draft_ref)  # A rejected draft is rewritten from scratch.
             task = (
-                f"Write the requirements to {draft_ref}. Use the write tool to create the file and read it once "
-                f"to check it. Then reply with only this relative path: {draft_ref}\n\n{prompt}{check}"
+                f"Write the requirements to {draft_ref}. When they are done, reply with only this relative path: "
+                f"{draft_ref}\n\n{prompt}{check}"
             )
             completion, _ = self.worker.turn(
                 task=task, timeout=self.refiner_timeout, role="refiner", output_ref=draft_ref, editable_refs=(draft_ref,),

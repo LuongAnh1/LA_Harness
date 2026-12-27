@@ -23,8 +23,8 @@ scores: no single point decides the route.
 - `existing_behavior`: which lists, counts or pages that people already use will behave differently?
 - `concurrency`: does the use case need its own rule for simultaneous actions, or is the ordinary outcome fine (the
   last save wins, an existing constraint refuses the second)?
-- `open_questions`: what would a wrong answer cost: a small edit later, or another data model or access rule? The draft
-  asks about every observable detail, so the number of questions says little.
+- `open_questions`: what would a wrong answer to a `human_required` question cost: a small edit later, or another data
+  model or access rule? You have already settled the other questions.
 
 A short request can reach far: look for every place that reads the same data or shows the same behavior.
 
