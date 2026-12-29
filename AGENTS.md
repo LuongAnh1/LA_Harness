@@ -167,7 +167,8 @@ python -m sdlc_harness.cli <action> --run-id $R --runtime-root "$SDLC_RUNTIME_RO
 - Đường dẫn có dấu tiếng Việt: agent gõ tay dễ sai (2026-12-01 Codex gõ "Д" Cyrillic trong "Dự án", lỗi os 267).
 - `[WinError 5]` khi thay `state.json`: do tiến trình khác (server ops, Defender) đang mở file; từ O6 ghi và đọc tự thử
   lại (`core/files.py`). Số đo: `docs/maintenance/2026-12-17-winerror5-state-replace.md`.
-- Không còn test hỏng sẵn. Ba ca hỏng chập chờn: ca 401 trong `tests/server/test_write_api.py` (quanh dòng 315),
+- Không còn test hỏng sẵn. Bốn ca hỏng chập chờn: `test_ops_process.py::test_live_process_reattaches_and_stop_kills_grandchild`
+  (hỏng 1 lần khi máy bận, chạy riêng 3/3 đạt), ca 401 trong `tests/server/test_write_api.py` (quanh dòng 315),
   `test_read_api.py::test_stop_route_requires_token_and_cli_lock` (cùng kiểu ngắt kết nối, 2/6 lần trên `0cd9755`) và
   `tests/execution/test_qa.py::test_control_server_serves_browser_slots_behind_its_token` (`WinError 10053`, khoảng 2/8
   lần). `test_timeout_kills_the_grandchild_that_holds_the_pipes` chỉ hỏng trong sandbox Codex.
@@ -186,11 +187,12 @@ mới phải được xếp tầng trong `_LAYERS`.
   - `profiles/` (`repo_profile.py` hợp đồng chức năng và bộ đọc hồ sơ repo, hồ sơ Conduit là file JSON cùng thư mục,
     profile ngôn ngữ, manifest repo đích, snapshot ghim cả hồ sơ vào run); `storage/` (state, artifact, khóa
     `RuntimeActionLock`/`WorkspaceFileLock`) và `events/` cùng tầng; `sources/` (nguồn UC, Jira); `verification/`
-    (`registry.py` đổi hồ sơ thành các bước kiểm, `unit_report.py` mẫu kết quả test chung, `runner.py`, `run_scoped_env`
-    DB riêng theo run, `seed_spec.py` cũng chép vào H thành `run_finding.py`, `policy.py`); `workspaces/` (`manager.py`
+    (`registry.py` đổi hồ sơ thành các bước kiểm, `postgres.compose.yaml` Postgres của Harness cho mỗi run,
+    `unit_report.py` mẫu kết quả test chung, `runner.py`, `run_scoped_env` DB riêng theo run, `seed_spec.py` cũng chép
+    vào H thành `run_finding.py`, `policy.py`); `workspaces/` (`manager.py`
     worktree theo run, `agent_worktrees.py` theo agent, `github.py` đọc PR cho dọn workspace); `repo_context/` (đọc code
     TypeScript/npm của repo đích: CodeGraph, route, `package.json`, dữ kiện cho Plan, lần import).
-  - `workers/`: `codex.py` (Codex worker), `command_rules.py` (G15), `phase.py` (ghim worker Phase 1–3), `step_review.py`,
+  - `workers/`: `codex.py` (Codex worker), `command_rules.py` (G15, cấm cả các lệnh hồ sơ giao cho Harness), `phase.py` (ghim worker Phase 1–3), `step_review.py`,
     `answers.py`.
   - `agents/` (theo phase, bản đồ ở `agents/__init__.py`): `requirement/`, `design/`, `plan/` (`task_graph.py`,
     `planner.py`), `execution/` (`turn.py`, `scope.py`, `review.py`, `findings.py`, `answers.py`, `qa.py`, `ux.py`); prompt

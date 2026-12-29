@@ -697,6 +697,7 @@ def build_plan_graph(
         "tests": [{**item, "task": test_task.get(item["path"]) or new_task.get(item["path"], "")}
                   for item in graph.tests],
         "test_rules": {"test_suffixes": list(facts.test_suffixes), "e2e_roots": list(facts.check_roots),
+                       "unit_suffixes": list(facts.unit_suffixes), "e2e_suffixes": list(facts.e2e_suffixes),
                        "ui_callers": _sorted({str(e["from"]) for e in edges if e["type"] == "http"})},
         "test_intents": [{**dict(item), "task": intent_task(item)} for item in test_intents],
         "stubs": option["stubs"],

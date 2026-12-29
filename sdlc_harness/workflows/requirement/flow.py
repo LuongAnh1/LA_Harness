@@ -36,7 +36,6 @@ from ...agents.requirement.trace import (
 from ...core.config import Settings
 from ...core.errors import HarnessError
 from ...events import event_scope, update_current_state
-from ...profiles import get_language_profile
 from ...workers.answers import LlmCompletion
 from ...workers.phase import phase_worker
 from ...workers.step_review import ReviewableLlmClient
@@ -603,7 +602,7 @@ class _MarkdownFlow:
                 file_prefix="run-setup", artifact_stem="requirement_run_setup", first_prompt=prompt, draft_ref=draft_ref,
                 checker=proposal_issues, error_code="run_setup_invalid", check_input={
                     "presets": route_presets, "schema_root": schema_root,
-                    "test_suffixes": list(get_language_profile(profile.project.language_profile_id).test_suffixes),
+                    "test_suffixes": list(profile.test_suffixes),
                 },
             )
         except HarnessError as exc:

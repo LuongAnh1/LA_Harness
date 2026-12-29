@@ -51,7 +51,6 @@ class _IntegrationStage:
 
     def _baseline_failures(self, failure):
         _, _, blocks, truncated = self._pipeline_failure_output(failure)
-        roots = self.ctx.plan.get("test_rules", {}).get("e2e_roots", ())
         tests = []
         if truncated:
             return tests
@@ -61,7 +60,7 @@ class _IntegrationStage:
                 return []
             project, path, line, column, title = match.groups()
             path = path.replace("\\", "/")
-            if not is_repo_path(path) or not is_e2e_spec(path, roots):
+            if not is_repo_path(path) or not is_e2e_spec(path, self.test_rules):
                 return []
             approval, head = self.record["approval_commit"], failure["head"]
             if git._git(self.h, "cat-file", "-t", f"{head}:{path}", check=False).stdout.strip() != b"blob":
@@ -96,7 +95,7 @@ class _IntegrationStage:
         if self.ctx.database_reset is not None:
             self.ctx.database_reset(self.h)
         elif self.ctx.pipeline_runner is None:
-            fresh_run_database(self.h, run_id=self.ctx.run_id, verification_policy=policy)
+            fresh_run_database(self.h, store=self.ctx.store, run_id=self.ctx.run_id, verification_policy=policy)
         runner = self.ctx.pipeline_runner or VerificationRunner()
         seed_session = self.ctx.seed_test_session
         with (seed_session(self.h) if seed_session and "browser_e2e" in stage_ids else nullcontext({})) as seed_env:

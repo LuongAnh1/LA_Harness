@@ -883,5 +883,5 @@ def test_q5_uses_the_workspace_owning_the_pinned_trigger(workspace, monkeypatch)
     ctx = context(workspace, mode="a", approved=approved, callback=worker, gate=gate)
     result = execute(ctx)
     assert result.status == "wave_done", result
-    assert [extra for root, extra in gate_calls if root == h] == [turns._DB_STAGES, turns._DB_STAGES, (), ()]
+    assert [extra for root, extra in gate_calls if root == h] == [turns.DATABASE_STAGES, turns.DATABASE_STAGES, (), ()]
     assert all(not extra for root, extra in gate_calls if root != h)

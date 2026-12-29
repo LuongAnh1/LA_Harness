@@ -9,7 +9,7 @@ Mỗi mục trong hồ sơ là một việc:
     generate        sinh mã từ schema (repo không có thì bỏ mục này)
     static_check    kiểm kiểu
     unit            chạy unit test và ghi báo cáo
-    database        bật database, tạo bảng, nạp dữ liệu mẫu, tắt
+    database        tạo bảng, nạp dữ liệu mẫu (Harness tự bật và tắt Postgres)
     checks          các bước kiểm riêng của repo (không có thì bỏ mục này)
     app             dựng web và bật app
     browser_tests   chạy test trình duyệt
@@ -52,6 +52,7 @@ _PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")  # một chỗ trống, ví dụ {ap
 # Chỗ trống được dùng trong mục `app`. Hai địa chỉ api_url, web_url chỉ được chứa số cổng.
 _APP_PORTS = frozenset({"api_port", "web_port"})
 _APP_VALUES = _APP_PORTS | {"api_url", "web_url", "database_url", "out_dir"}
+_DATABASE_VALUES = frozenset({"database_url"})
 
 
 @dataclass(frozen=True)
@@ -81,21 +82,28 @@ class UnitTests:
     run_all: tuple[str, ...]  # chạy tất cả và ghi báo cáo vào {report}
     run_file: tuple[str, ...]  # chạy một file {file} và ghi báo cáo vào {report}
     adapter: str  # tên bộ đọc báo cáo trong `verification/unit_report.py`, ví dụ "vitest"
+    suffixes: tuple[str, ...]  # đuôi tên file unit test, ví dụ ".test.ts"
+    needs_database: bool  # True thì Harness dựng một database riêng cho mỗi lần chạy unit test
 
 
 @dataclass(frozen=True)
 class Database:
-    """Các lệnh database. Mỗi run có database riêng, Harness đưa địa chỉ qua biến DATABASE_URL.
+    """Database của repo. Harness tự dựng Postgres riêng cho mỗi run, repo chỉ cần tạo bảng và nạp dữ liệu.
 
     Repo không có dữ liệu mẫu thì `seed` và `sample_accounts` là None."""
 
-    up: Command  # bật database
+    image: str  # ảnh Docker của Postgres, ví dụ "postgres:17.11-alpine3.24"
+    env: tuple[tuple[str, str], ...]  # biến mà code của repo đọc để biết địa chỉ, ví dụ DATABASE_URL = "{database_url}"
     migrate: Command  # tạo bảng
-    down: Command  # tắt và dọn
     seed: tuple[str, ...] | None  # nạp dữ liệu mẫu, dùng chung thư mục, biến và thời hạn với migrate
     schema_root: str  # thư mục chứa schema
     schema_suffixes: tuple[str, ...]  # đuôi file schema, ví dụ ".prisma"
     sample_accounts: tuple[str, tuple[str, ...]] | None  # bảng và cột chứa tài khoản mẫu
+
+    def environment(self, url: str) -> dict[str, str]:
+        """Các biến ở `env` với địa chỉ thật, để đưa cho lệnh của repo."""
+
+        return {name: fill(value, {"database_url": url}) for name, value in self.env}
 
 
 @dataclass(frozen=True)
@@ -145,6 +153,27 @@ class App:
         return tuple(process for process in self.processes if fill(process.ready, urls).startswith(self.api_url))
 
 
+@dataclass(frozen=True)
+class BrowserTests:
+    """Test trình duyệt có sẵn của repo, viết bằng Playwright.
+
+    Lệnh `command` tự bật app theo cấu hình của repo. Khi agent cần chạy vài test trong lượt của mình, Harness bật app
+    trước, ở đúng hai cổng mà các test đó gọi tới."""
+
+    command: Command  # chạy tất cả
+    folder: str  # thư mục chứa test, ví dụ "tests/e2e"
+    config: str  # file cấu hình Playwright, ví dụ "playwright.config.ts"
+    suffixes: tuple[str, ...]  # đuôi tên file test, ví dụ ".spec.ts"
+    api_port: int  # cổng API ghi trong test hoặc cấu hình của repo, ví dụ 3001
+    web_port: int  # cổng web, ví dụ 4173
+
+    @property
+    def seed_suffix(self) -> str:
+        """Đuôi của test cần dữ liệu mẫu riêng, ví dụ ".seed.spec.ts". Harness đặt ra để nhận ra chúng."""
+
+        return f".seed{self.suffixes[0]}"
+
+
 def fill(text: str, values: Mapping[str, str]) -> str:
     """Điền giá trị vào chỗ trống: "--port {web_port}" thành "--port 4173"."""
 
@@ -163,7 +192,7 @@ class RepoProfile:
     database: Database
     checks: tuple[Check, ...]
     app: App
-    browser_tests: Command
+    browser_tests: BrowserTests
     source: str  # chính hồ sơ này ở dạng chữ JSON; run lưu lại để về sau vẫn chạy đúng bản cũ
 
     @classmethod
@@ -207,7 +236,7 @@ class RepoProfile:
             database=_database(row["database"]),
             checks=checks,
             app=_app(row["app"]),
-            browser_tests=_command(row["browser_tests"], "browser_tests"),
+            browser_tests=_browser_tests(row["browser_tests"], project),
             source=source,
         )
 
@@ -219,6 +248,12 @@ class RepoProfile:
         """Dấu SHA-256 của hồ sơ, để phát hiện hồ sơ lưu trong run bị sửa."""
 
         return "sha256:" + hashlib.sha256(self.source.encode("utf-8")).hexdigest()
+
+    @property
+    def test_suffixes(self) -> tuple[str, ...]:
+        """Đuôi của mọi file test, cả unit lẫn trình duyệt."""
+
+        return tuple(dict.fromkeys((*self.unit.suffixes, *self.browser_tests.suffixes)))
 
     @property
     def stage_ids(self) -> tuple[str, ...]:
@@ -298,28 +333,43 @@ def _preparation(value: object, name: str) -> Preparation:
     )
 
 
+def _suffixes(row: dict[str, Any], name: str) -> tuple[str, ...]:
+    return tuple(_require_suffix(item, field_name=name) for item in _strings(row["suffixes"], name))
+
+
+def _needs_database(row: dict[str, Any], name: str) -> bool:
+    needs = _list(row.get("needs", []), f"{name}.needs")
+    if needs not in ([], ["database"]):
+        raise _invalid(f"Repo profile {name}.needs may only name the database: {needs!r}")
+    return bool(needs)
+
+
 def _unit(value: object) -> UnitTests:
-    command = _command(value, "unit", extra={"run_all", "run_file", "adapter"})
+    command = _command(value, "unit", extra={"run_all", "run_file", "adapter", "suffixes"}, optional={"needs"})
     run_all = _strings(value["run_all"], "unit.run_all", frozenset({"report"}))
     run_file = _strings(value["run_file"], "unit.run_file", frozenset({"report", "file"}))
     if "{report}" not in "".join(run_all) or not all(slot in "".join(run_file) for slot in ("{report}", "{file}")):
         raise _invalid("Repo profile unit must place {report} in run_all and run_file, and {file} in run_file.")
     return UnitTests(command=command, run_all=run_all, run_file=run_file,
-                     adapter=_require_identifier(value["adapter"], field_name="unit.adapter"))
+                     adapter=_require_identifier(value["adapter"], field_name="unit.adapter"),
+                     suffixes=_suffixes(value, "unit.suffixes"), needs_database=_needs_database(value, "unit"))
 
 
 def _database(value: object) -> Database:
-    row = _object(value, "database", {"up", "migrate", "down", "schema_root", "schema_suffixes"},
+    row = _object(value, "database", {"image", "env", "migrate", "schema_root", "schema_suffixes"},
                   {"seed", "sample_accounts"})
+    env = _env(row, "database", _DATABASE_VALUES)
+    if not any("{database_url}" in item for _, item in env):
+        raise _invalid("Repo profile database.env must hand {database_url} to the repository's commands.")
     accounts = None
     if "sample_accounts" in row:
         sample = _object(row["sample_accounts"], "database.sample_accounts", {"table", "fields"})
         accounts = (_text(sample["table"], "database.sample_accounts.table"),
                     _strings(sample["fields"], "database.sample_accounts.fields"))
     return Database(
-        up=_command(row["up"], "database.up"),
+        image=_text(row["image"], "database.image"),
+        env=env,
         migrate=_command(row["migrate"], "database.migrate"),
-        down=_command(row["down"], "database.down"),
         seed=_strings(row["seed"], "database.seed") if "seed" in row else None,
         schema_root=_require_repo_path(row["schema_root"], field_name="database.schema_root"),
         schema_suffixes=tuple(_require_suffix(item, field_name="database.schema_suffixes")
@@ -330,11 +380,23 @@ def _database(value: object) -> Database:
 
 def _check(value: object) -> Check:
     command = _command(value, "checks", extra={"id"}, optional={"needs"})
-    needs = _list(value.get("needs", []), "checks.needs")
-    if needs not in ([], ["database"]):
-        raise _invalid(f"Repo profile checks.needs may only name the database: {needs!r}")
     return Check(check_id=_require_identifier(value["id"], field_name="checks.id"), command=command,
-                 needs_database=bool(needs))
+                 needs_database=_needs_database(value, "checks"))
+
+
+def _browser_tests(value: object, project: ProjectProfile) -> BrowserTests:
+    command = _command(value, "browser_tests", extra={"folder", "config", "suffixes", "ports"})
+    folder = _require_repo_path(value["folder"], field_name="browser_tests.folder")
+    # Plan, reviewer và khóa test nhận ra test trình duyệt qua phần "e2e" của repo, nên hai chỗ phải khớp nhau.
+    roots = next((item.editable_roots for item in project.components if item.component_id == "e2e"), ())
+    if folder not in roots:
+        raise _invalid(f"Repo profile browser_tests.folder must be an editable root of the component e2e: {folder!r}")
+    ports = _object(value["ports"], "browser_tests.ports", set(_APP_PORTS))
+    if any(type(port) is not int or not 0 < port < 65536 for port in ports.values()):
+        raise _invalid(f"Repo profile browser_tests.ports must be port numbers: {ports!r}")
+    return BrowserTests(command=command, folder=folder,
+                        config=_require_repo_path(value["config"], field_name="browser_tests.config"),
+                        suffixes=_suffixes(value, "browser_tests.suffixes"), **ports)
 
 
 def _app(value: object) -> App:

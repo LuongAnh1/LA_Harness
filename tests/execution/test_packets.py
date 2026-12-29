@@ -47,7 +47,7 @@ def test_finding_owns_each_selected_case():
     path = "tests/e2e/list.spec.ts"
     answer = ("## Finding tests\n| F-n | Test | Level | Untestable reason |\n| --- | --- | --- | --- |\n"
               f"| F-1 | {path}:12; {path}:18 | ui | |\n| F-2 | {path}:24 | api | |\n\nDONE")
-    args = (["F-1", "F-2"], {path}, ["tests/e2e"])
+    args = (["F-1", "F-2"], {path}, {"e2e_roots": ["tests/e2e"]})
     rows = parse_finding_tests(answer, *args)
     assert [case["line"] for case in rows[0]["selectors"]] == [12, 18]
     for conflict in (path, f"{path}:18"):
@@ -220,7 +220,7 @@ def test_packet_gives_the_generate_command_only_to_the_task_that_owns_the_schema
 def test_legacy_packet_bytes_match_the_pre_test_first_packet(plan, mode, role, expected):
     tasks = ["base"] if role == "base" else plan["schedule"]["mode_b"]["agents"][0]["turns"][0]
     packet = turn_packet(plan, tasks, mode=mode, role=role, barrels=(), new_design_files=(),
-                         typecheck=["tsc"], unit=["vitest", "run"])
+                         typecheck=["tsc"], unit=["vitest", "run"], browser_tests=["npm", "run", "test:e2e"])
     # Reworded on 2026-12-27: with one coding agent the final reviewer judges extra files after the commit.
     packet = packet.replace("A reviewer judges each of them. ", "A reviewer decides before anything is committed. ")
     packet = packet.replace("Follow how the existing code already does the same kind of thing, including how it looks to a user.\n", "")

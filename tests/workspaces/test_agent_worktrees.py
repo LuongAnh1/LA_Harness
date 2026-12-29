@@ -17,11 +17,12 @@ import pytest
 
 from sdlc_harness.workflows.execution.engine.merge_queue import attributes_content
 from sdlc_harness.core.errors import HarnessError
-from sdlc_harness.profiles import get_project_profile, get_repo_profile
+from sdlc_harness.profiles import RepoProfile, get_project_profile, get_repo_profile
 from sdlc_harness.verification.policy import VerificationStagePolicy
 from sdlc_harness.storage.runtime import RuntimeStore
 from sdlc_harness.verification import runner as verification, unit_report
-from sdlc_harness.workflows.execution.engine import merge_gate
+from sdlc_harness.workflows.execution.engine import e2e, merge_gate
+from sdlc_harness.workflows.execution.qa import copies
 from sdlc_harness.workflows.execution.engine.merge_gate import make_merge_gate
 from sdlc_harness.workspaces.agent_worktrees import AgentWorktrees
 from sdlc_harness.workspaces.manager import WORKSPACE_ARTIFACT
@@ -282,14 +283,14 @@ def test_gate_uses_only_pinned_stages_and_stores_the_log(tmp_path, monkeypatch, 
     policy = VerificationStagePolicy(get_repo_profile("typescript_fullstack_v1"))
     store = RuntimeStore(repo_root=tmp_path, runtime_root=tmp_path / "runtime")
     root = tmp_path / "gate root"
-    scripts = {script: "from profile" for script in ("typecheck", "test:unit", "db:up", "db:migrate", "db:seed")}
+    scripts = {script: "from profile" for script in ("typecheck", "test:unit", "db:migrate", "db:seed")}
     write(root, "package.json", json.dumps({"scripts": scripts}))
     calls = []
 
     def run(argv, *, cwd, env, timeout):
         assert Path(cwd) == root
-        calls.append(argv[2])
-        if argv[2].startswith("db:"):
+        calls.append("postgres" if argv[1] == "compose" else argv[2])
+        if argv[1] == "compose" or argv[2].startswith("db:"):
             assert env["COMPOSE_PROJECT_NAME"].startswith("sdlc_")
         if argv[2] == "test:unit":
             fake_unit_report(argv, root, {"src/existing.test.ts": "passed"})
@@ -300,12 +301,44 @@ def test_gate_uses_only_pinned_stages_and_stores_the_log(tmp_path, monkeypatch, 
     gate = make_merge_gate(store=store, run_id=RUN, verification_policy=policy, extra_stage_ids=extras)
     result = gate(root)
     assert result.ok and result.stage == "unit"
-    assert calls == (["db:up", "db:migrate", "db:seed", "db:seed"] if extras else []) + ["typecheck", "test:unit"]
+    assert calls == (["postgres", "db:migrate", "db:seed", "db:seed"] if extras else []) + ["typecheck", "test:unit"]
     log = json.loads((tmp_path / result.log_ref).read_text(encoding="utf-8"))
     assert log["executed_stage_ids"] == (["database_ready", "migrate_and_seed"] if extras else []) + ["typecheck", "unit"]
     assert log["stage_results"][-1]["stdout"] == "ran test:unit"
     assert log["stage_results"][-1]["unit_tests"] == {"src/existing.test.ts": [["suite > test", "passed"]]}
     assert list((root / "docs/sdlc-local").iterdir()) == []
+
+
+def test_gate_gives_unit_tests_that_need_a_database_a_fresh_one_of_their_own(tmp_path, monkeypatch):
+    source = get_repo_profile("typescript_fullstack_v1").to_dict()
+    source["unit"]["needs"] = ["database"]
+    policy = VerificationStagePolicy(RepoProfile.from_dict(source))
+    store = RuntimeStore(repo_root=tmp_path, runtime_root=tmp_path / "runtime")
+    root = tmp_path / "gate root"
+    write(root, "package.json", json.dumps({"scripts": dict.fromkeys(("typecheck", "test:unit", "db:migrate", "db:seed"), "x")}))
+    calls = []
+
+    def run(argv, *, cwd, env, timeout):
+        name = "postgres" if argv[1] == "compose" else argv[2]
+        calls.append((name, env.get("DATABASE_URL", "").rsplit("/", 1)[-1]))
+        if name == "test:unit":
+            fake_unit_report(argv, root, {"src/existing.test.ts": "passed"})
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(verification.shutil, "which", lambda tool, **options: f"fake-{tool}")
+    monkeypatch.setattr(verification, "run_bounded", run)
+    monkeypatch.setattr(e2e, "database_client", lambda runtime_root: tmp_path / "qa-tools")
+    monkeypatch.setattr(copies, "recreate_database", lambda tools, admin: calls.append(("fresh", admin.rsplit("/", 1)[-1])))
+    assert make_merge_gate(store=store, run_id=RUN, verification_policy=policy)(root).ok
+    fresh = calls.index(("fresh", "sdlc_gate"))
+    assert [name for name, _ in calls[:fresh]] == ["postgres"]
+    assert [row for row in calls[fresh + 1:] if row[0] != "postgres"] == [
+        ("db:migrate", "sdlc_gate"), ("db:seed", "sdlc_gate"), ("db:seed", "sdlc_gate"),
+        ("typecheck", ""), ("test:unit", "sdlc_gate")]
+    calls.clear()  # the compiler alone needs no database
+    write(root, "package.json", json.dumps({"scripts": {"typecheck": "x"}}))
+    assert make_merge_gate(store=store, run_id=RUN, verification_policy=policy, typecheck_only=True)(root).ok
+    assert calls == [("typecheck", "")]
 
 
 def test_gate_reports_failed_stage_and_rejects_unapproved_extras(tmp_path, monkeypatch):

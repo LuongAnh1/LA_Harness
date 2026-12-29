@@ -1,9 +1,14 @@
 import { randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
 import { test as base, expect as assertion, request } from "@playwright/test";
 import type { APIRequestContext, Page, TestInfo } from "@playwright/test";
-import pg from "pg";
 
-pg.types.setTypeParser(1114, v => new Date(v.replace(" ", "T") + "Z"));
+// The Harness's own database client: the repository may use another one.
+function database(options: object) {
+  const pg = createRequire(process.env.SDLC_QA_PG ?? "")("pg");
+  pg.types.setTypeParser(1114, (v: string) => new Date(v.replace(" ", "T") + "Z"));
+  return new pg.Client(options);
+}
 
 type Layer = "web" | "api" | "data";
 type Step = { layer: Layer; responses: object[]; rows: unknown[][] };
@@ -67,7 +72,7 @@ export const test = base.extend<{ qa: void; api: APIRequestContext; db: Database
   db: async ({}, use) => {
     await use({ query: async (sql, params) => {
       const step = active("data");
-      const client = new pg.Client({
+      const client = database({
         connectionString: process.env.SDLC_QA_DATABASE_URL,
         connectionTimeoutMillis: 5000, statement_timeout: 10000,
       });

@@ -29,7 +29,7 @@ from ....profiles.repo_profile import App, AppProcess, fill
 from ....verification.registry import resolve_verification_stage_specs
 from ....core.process import kill_process_tree, run_bounded
 from ....verification.runner import VerificationRunner, run_scoped_env
-from ..engine.e2e import sandbox_browsers
+from ..engine.e2e import database_client, sandbox_browsers
 
 _PREPARATION = ("database_ready", "migrate_and_seed")
 _READY_TIMEOUT = 180
@@ -103,20 +103,20 @@ def _wait_up(url: str, process: subprocess.Popen, log: Path, *, timeout: float =
     raise _failure(f"{url} did not answer within {timeout:.0f} s (see {log.name})")
 
 
-def _database(root: Path, admin: str, action: str, template: str, copy: str) -> None:
+def _database(tools: Path, admin: str, action: str, template: str, copy: str) -> None:
     maintenance = urlunsplit(urlsplit(admin)._replace(path="/postgres"))
-    result = run_bounded([shutil.which("node") or "node", "-e", _COPY_SQL, action, template, copy], cwd=str(root),
+    result = run_bounded([shutil.which("node") or "node", "-e", _COPY_SQL, action, template, copy], cwd=str(tools),
                           env={**os.environ, "DATABASE_URL": maintenance}, timeout=120)
     if result.returncode:
         raise _failure(f"Could not {action} database {copy}: {(result.stderr or '')[-400:]}")
 
 
-def recreate_database(root: Path, admin: str) -> None:
+def recreate_database(tools: Path, admin: str) -> None:
     """Drop the database `admin` names and create it again, empty, for migrations and the seed to fill (owner
     2026-11-30: every QA batch and evidence run starts from them alone; in r4 epoch 4 reviewer g1 read earlier epochs'
-    published `qa-draft-only-tag-*` rows as draft-only tags)."""
+    published `qa-draft-only-tag-*` rows as draft-only tags). `tools` is `database_client`."""
 
-    _database(root, admin, "fresh", "postgres", urlsplit(admin).path.lstrip("/"))
+    _database(tools, admin, "fresh", "postgres", urlsplit(admin).path.lstrip("/"))
 
 
 class Copies(dict):
@@ -177,8 +177,10 @@ def app_copies(root: Path, roles: list[str], *, store, run_id: str, verification
 
     e2e = next(item for item in resolve_verification_stage_specs(verification_policy)
                if item.stage_id == "browser_e2e")
-    scoped = {**dict(e2e.fixed_env), **run_scoped_env(run_id)}
+    database = verification_policy.profile.database
+    scoped = {**dict(e2e.fixed_env), **run_scoped_env(run_id, database)}
     admin = scoped["DATABASE_URL"]
+    tools = database_client(store.runtime_root)
     runner = VerificationRunner()
     for stages in (_PREPARATION[:1], _PREPARATION[1:]):  # the database server up, then migrations and seed
         prepared = runner.run_harness_stages(
@@ -187,7 +189,7 @@ def app_copies(root: Path, roles: list[str], *, store, run_id: str, verification
         if prepared.status != "passed":
             raise _failure(f"Preparing the run database failed: {prepared.reason}")
         if stages == _PREPARATION[:1]:
-            recreate_database(root, admin)  # the copies start from migrations and seed alone (owner 2026-11-30)
+            recreate_database(tools, admin)  # the copies start from migrations and seed alone (owner 2026-11-30)
     browsers = sandbox_browsers(store.runtime_root)
     if browsers is not None:
         scoped["PLAYWRIGHT_BROWSERS_PATH"] = str(browsers)
@@ -196,17 +198,18 @@ def app_copies(root: Path, roles: list[str], *, store, run_id: str, verification
     with ExitStack() as stack:
         def build(role):
             name = f"{template}_{role.replace('-', '_')}"
-            _database(root, admin, "copy", template, name)
-            stack.callback(_database, root, admin, "drop", template, name)
+            _database(tools, admin, "copy", template, name)
+            stack.callback(_database, tools, admin, "drop", template, name)
             copy_admin = urlunsplit(urlsplit(admin)._replace(path=f"/{name}"))
+            env = {**scoped, "DATABASE_URL": copy_admin, **database.environment(copy_admin)}
             api_port, web_port = pick_ports(run_id, 2, free=lambda port: port not in used and _port_free(port))
             used.update((api_port, web_port))
             api_url, web_url, _ = start_app(
-                stack, root, verification_policy.profile.app, name=role, env=scoped, database_url=copy_admin, ports=(api_port, web_port),
+                stack, root, verification_policy.profile.app, name=role, env=env, database_url=copy_admin, ports=(api_port, web_port),
                 out_dir=root / "test-results" / f"hoc-qa-web-{role}",
                 log_path=lambda kind: store.artifact_path(run_id, f"hoc_qa_copy_{role}_{kind}_{uuid4().hex}.log"),
             )
-            return {"env": {**scoped, "SDLC_QA_COPY": name}, "admin_url": copy_admin, "api_url": api_url,
+            return {"env": {**env, "SDLC_QA_COPY": name}, "admin_url": copy_admin, "api_url": api_url,
                     "web_url": web_url}
 
         copies = Copies(build)

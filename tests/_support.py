@@ -47,7 +47,7 @@ def populate_typescript_target(target: Path) -> None:
             "test:unit": "node scripts/fake-vitest.cjs",
             **{
                 script: "node -e \"process.exit(0)\""
-                for script in ("db:up", "db:migrate", "db:seed", "db:smoke", "build:web", "verify:bootstrap", "test:e2e", "db:down")
+                for script in ("db:migrate", "db:seed", "db:smoke", "build:web", "verify:bootstrap", "test:e2e")
             },
         },
     }
@@ -270,3 +270,10 @@ def bound_profile_snapshot() -> dict[str, object]:
         target_manifest_schema=project.target_manifest_schema, target_manifest_digest="sha256:" + "a" * 64, base_sha="b" * 40,
         resolved_component_roots=tuple((item.component_id, item.editable_roots) for item in project.components),
     ).to_dict()
+
+
+def pin_profile(store, run_id: str) -> None:
+    """The least state a worker needs: which repo profile the run uses."""
+
+    store.state_path(run_id).parent.mkdir(parents=True, exist_ok=True)
+    store._write_json(store.state_path(run_id), {"run_id": run_id, "profile_snapshot": bound_profile_snapshot()})

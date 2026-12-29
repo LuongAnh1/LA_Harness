@@ -16,13 +16,14 @@ import pytest
 
 from sdlc_harness.core.errors import HarnessError
 from sdlc_harness.verification.policy import VerificationStagePolicy
-from sdlc_harness.profiles import get_repo_profile
+from sdlc_harness.profiles import RepoProfile, get_repo_profile
 from sdlc_harness.storage.runtime import RuntimeStore
 from sdlc_harness.workflows.execution.engine import e2e as e2e
 from sdlc_harness.workflows.execution.qa import copies as hoc_qa_copies
 from sdlc_harness.workflows.execution.ux import runtime as ux_runtime
 from sdlc_harness.workflows.execution.qa.control import control_server
 from sdlc_harness.workflows.execution.agent_tools.seed_tool import _case_server
+from sdlc_harness.verification import seed_spec
 from sdlc_harness.verification.seed_spec import child_env, run as run_seed_spec, seed_spec_environment
 
 RUN = "run_20261128_120000_00000003"
@@ -39,12 +40,15 @@ def test_portable_seed_spec_has_its_own_api_and_role_and_releases_failed_case():
         finally:
             closed.append(True)
 
-    with _case_server(lambda: pytest.fail("unexpected legacy seed session"), disposable) as session:
+    with _case_server(lambda: pytest.fail("unexpected legacy seed session"), disposable) as control:
+        repo = {"database_env": {"DATABASE_URL": "{database_url}", "STORE_DSN": "{database_url}?schema=public"}}
+        session = {**control, seed_spec.REPO: json.dumps(repo)}
         with pytest.raises(RuntimeError, match="assertion failed"):
             with seed_spec_environment(session) as case:
                 env = child_env({**session, "DATABASE_URL": "shared", "POSTGRES_PASSWORD": "admin",
                                  "SOME_PRIVATE_TOKEN": "credential"}, case)
                 assert env["DATABASE_URL"] == env["SEED_CASE_DATABASE_URL"] == "postgresql://case/table_test"
+                assert env["STORE_DSN"] == "postgresql://case/table_test?schema=public"
                 assert env["SEED_CASE_API_URL"] == "http://127.0.0.1:32123"
                 assert not {"SDLC_SEED_TOKEN", "POSTGRES_PASSWORD", "SOME_PRIVATE_TOKEN"}.intersection(env)
                 raise RuntimeError("assertion failed")
@@ -53,7 +57,8 @@ def test_portable_seed_spec_has_its_own_api_and_role_and_releases_failed_case():
 
 @pytest.mark.parametrize("path", ["../other.seed.spec.ts", "tests/e2e/../../other.seed.spec.ts",
                                   "tests/e2e/ordinary.spec.ts", "tests/e2e/missing.seed.spec.ts"])
-def test_file_seed_runner_rejects_invalid_spec_before_opening_database(tmp_path, path):
+def test_file_seed_runner_rejects_invalid_spec_before_opening_database(tmp_path, monkeypatch, path):
+    monkeypatch.setenv(seed_spec.REPO, json.dumps({"folder": "tests/e2e", "suffix": ".seed.spec.ts"}))
     with pytest.raises(ValueError, match="repo-relative"):
         run_seed_spec(tmp_path.resolve(), path)
 
@@ -70,7 +75,8 @@ def test_seed_tool_reseeds_the_open_case_and_cleans_up_abandoned_cases(tmp_path)
             writes.append((env["DATABASE_URL"], argv))
             return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-        with control_server(tmp_path, database, env={}, argv=["pinned-seed"], runner=seed) as control:
+        with control_server(tmp_path, database, env={}, argv=["pinned-seed"], runner=seed,
+                            database=POLICY.profile.database) as control:
             try:
                 yield {"apiUrl": database, "controlUrl": control["SDLC_QA_CONTROL_URL"],
                        "token": control["SDLC_QA_CONTROL_TOKEN"]}
@@ -100,7 +106,7 @@ def session(tmp_path, monkeypatch):
     store = RuntimeStore(repo_root=tmp_path, runtime_root=tmp_path / "runtime")
     root = tmp_path / "h"
     root.mkdir()
-    seen = {"stages": [], "processes": [], "prepared": "passed", "boots": True}
+    seen = {"stages": [], "apps": [], "stopped": [], "busy": (), "prepared": "passed", "boots": True}
 
     class Runner:
         def run_harness_stages(self, *, target_path, run_id, verification_policy, stage_ids):
@@ -108,41 +114,81 @@ def session(tmp_path, monkeypatch):
             seen["stages"].append(stage_ids)
             return SimpleNamespace(status=seen["prepared"], reason="prepare failed", to_dict=lambda: {})
 
-    class Process:
-        def __init__(self, argv, *, cwd, stdout, stderr, env, start_new_session):
-            self.env = env
-            seen["processes"].append((argv, cwd, env))
-            if seen["boots"]:
-                ready = seen.get("origins") if argv[-1] == e2e._DEV_HOLD_CONFIG else None
-                Path(env["SDLC_E2E_READY"]).write_text(json.dumps(ready) if ready else "ready", encoding="utf-8")
-
-        def poll(self):
-            return None if seen["boots"] else 1
-
-        def wait(self, timeout):
-            assert Path(self.env["SDLC_E2E_STOP"]).exists()
-            return 0
+    def start_app(stack, where, app, *, name, env, database_url, ports, out_dir, log_path):
+        assert where == root and database_url == env["DATABASE_URL"] and not out_dir.is_relative_to(root)
+        if not seen["boots"]:
+            raise HarnessError("hoc_qa_copy_failed", "api exited with 1")
+        seen["apps"].append((app, ports, env))
+        stack.callback(seen["stopped"].append, "app")
+        return "http://127.0.0.1:3001", "http://127.0.0.1:4173", []
 
     monkeypatch.setattr(e2e, "VerificationRunner", Runner)
     monkeypatch.setattr(e2e, "sandbox_browsers", lambda runtime_root: tmp_path / "browsers")
     monkeypatch.setattr(e2e.shutil, "which", lambda name: "npx-fake")
-    monkeypatch.setattr(e2e.subprocess, "Popen", Process)
+    monkeypatch.setattr(e2e, "database_client", lambda runtime_root: tmp_path / "qa-tools")
+    monkeypatch.setattr(hoc_qa_copies, "start_app", start_app)
+    monkeypatch.setattr(hoc_qa_copies, "_port_free", lambda port: port not in seen["busy"])
     return store, root, seen, tmp_path
 
 
-def test_session_prepares_boots_the_repository_servers_and_cleans_up(session):
+def test_session_prepares_the_database_starts_the_profile_app_and_cleans_up(session):
     store, root, seen, tmp_path = session
     with e2e.integration_e2e_session(root, store=store, run_id=RUN, verification_policy=POLICY) as env:
         config = (root / e2e.AGENT_CONFIG).read_text(encoding="utf-8")
         assert 'import base from "../../playwright.config"' in config and "webServer: undefined" in config
+        assert 'testDir: "../../tests/e2e"' in config and '"**/*.seed.spec.ts"' in config
+        assert (env["SDLC_QA_API_URL"], env["SDLC_QA_WEB_URL"]) == ("http://127.0.0.1:3001", "http://127.0.0.1:4173")
+        assert not seen["stopped"]
         assert env["SDLC_E2E_CONFIG"] == e2e.AGENT_CONFIG and env["CI"] == "1"
         assert env["DATABASE_URL"].startswith("postgresql://") and env["PLAYWRIGHT_BROWSERS_PATH"] == str(tmp_path / "browsers")
-    assert seen["stages"] == [("database_ready", "migrate_and_seed", "frontend_build")]
-    argv, cwd, process_env = seen["processes"][0]
-    assert argv == ["npx-fake", "playwright", "test", "--config", "docs/sdlc-local/playwright.hold.config.ts"]
-    assert cwd == root and process_env["DATABASE_URL"] == env["DATABASE_URL"]
+    assert seen["stages"] == [("database_ready", "migrate_and_seed")]
+    (app, ports, app_env), = seen["apps"]
+    assert app == POLICY.profile.app and ports == (3001, 4173)  # where Conduit's browser specs call the app
+    assert app_env["DATABASE_URL"] == env["DATABASE_URL"] and seen["stopped"] == ["app"]
     assert list((root / "docs/sdlc-local").iterdir()) == []
     assert e2e.e2e_command().endswith("playwright test <spec files> --config " + e2e.AGENT_CONFIG)
+
+
+def test_session_reads_the_browser_test_folder_config_and_ports_from_the_profile(session):
+    store, root, seen, _ = session
+    source = POLICY.profile.to_dict()
+    source["components"][-1]["editable_roots"] = ["checks/browser"]
+    source["browser_tests"].update(folder="checks/browser", config="checks/pw.config.ts", suffixes=[".pw.ts"],
+                                   ports={"api_port": 5001, "web_port": 5002})
+    policy = VerificationStagePolicy(RepoProfile.from_dict(source))
+    with e2e.integration_e2e_session(root, store=store, run_id=RUN, verification_policy=policy):
+        config = (root / e2e.AGENT_CONFIG).read_text(encoding="utf-8")
+        assert 'import base from "../../checks/pw.config"' in config
+        assert 'testDir: "../../checks/browser"' in config and '"**/*.seed.pw.ts"' in config
+    assert seen["apps"][0][1] == (5001, 5002)
+    seen["busy"] = (5002,)  # another app there would answer the specs in place of this one
+    with pytest.raises(HarnessError, match="Port 5002 is in use"):
+        with e2e.integration_e2e_session(root, store=store, run_id=RUN, verification_policy=policy):
+            raise AssertionError("the turn must not start")
+
+
+def test_the_harness_installs_its_own_database_client_once(tmp_path, monkeypatch):
+    calls = []
+
+    def npm(argv, *, cwd, env, timeout):
+        calls.append(argv)
+        package = Path(cwd) / "node_modules/pg/package.json"
+        package.parent.mkdir(parents=True, exist_ok=True)
+        package.write_text(json.dumps({"version": argv[-1].removeprefix("pg@")}), encoding="utf-8")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(e2e, "run_bounded", npm)
+    monkeypatch.setattr(e2e.shutil, "which", lambda name: name)
+    tools = e2e.database_client(tmp_path)
+    assert tools == tmp_path.resolve() / "qa-tools" and e2e.database_client(tmp_path) == tools and len(calls) == 1
+    assert "--ignore-scripts" in calls[0] and (tools / "package.json").is_file()
+    (tools / "node_modules/pg/package.json").write_text('{"version": "0.0.1"}', encoding="utf-8")
+    e2e.database_client(tmp_path)
+    assert len(calls) == 2
+    (tools / "node_modules/pg/package.json").unlink()
+    monkeypatch.setattr(e2e, "run_bounded", lambda *_, **__: SimpleNamespace(returncode=1, stdout="", stderr="no network"))
+    with pytest.raises(HarnessError, match="no network"):
+        e2e.database_client(tmp_path)
 
 
 def test_a_fresh_database_session_recreates_the_run_database_before_migrations(session, monkeypatch):
@@ -151,22 +197,22 @@ def test_a_fresh_database_session_recreates_the_run_database_before_migrations(s
 
     from sdlc_harness.workflows.execution.qa import copies as hoc_qa_copies
 
-    store, root, seen, _ = session
+    store, root, seen, tmp_path = session
     recreated = []
     monkeypatch.setattr(hoc_qa_copies, "recreate_database",
                         lambda where, admin: recreated.append((where, admin, list(seen["stages"]))))
     with e2e.integration_e2e_session(root, store=store, run_id=RUN, verification_policy=POLICY, fresh_database=True):
         pass
-    assert len(recreated) == 1 and recreated[0][0] == root and recreated[0][1].startswith("postgresql://")
+    assert len(recreated) == 1 and recreated[0][0] == tmp_path / "qa-tools" and recreated[0][1].startswith("postgresql://")
     assert recreated[0][2] == [("database_ready",)]  # the server is up, nothing migrated yet
-    assert seen["stages"] == [("database_ready",), ("database_ready", "migrate_and_seed", "frontend_build")]
+    assert seen["stages"] == [("database_ready",), ("database_ready", "migrate_and_seed")]
 
 
 @pytest.mark.parametrize("opens_app", [True, False])
 def test_ux_session_requires_an_app_page_and_cleans_up_on_error(session, monkeypatch, opens_app):
     store, root, seen, tmp_path = session
-    web, api = "http://127.0.0.1:5179", "http://127.0.0.1:3007"
-    seen["origins"] = {"web_url": web, "api_url": api}
+    web, api, tools = "http://127.0.0.1:4173", "http://127.0.0.1:3001", tmp_path / "qa-tools"
+    monkeypatch.setattr(ux_runtime, "database_client", lambda runtime_root: tools)
     entry = store.runtime_root / "qa-tools/node_modules/chrome-devtools-mcp/mcp.js"
     register = store.runtime_root / "qa-tools/node_modules/react-devtools-cdt-mcp/dist/register.js"
     axe = store.runtime_root / "qa-tools/node_modules/axe-core/axe.min.js"
@@ -195,10 +241,10 @@ def test_ux_session_requires_an_app_page_and_cleans_up_on_error(session, monkeyp
 
     monkeypatch.setattr(ux_runtime, "time", SimpleNamespace(monotonic=lambda: clock.now, sleep=sleep))
 
-    def bind(address):
-        bound.append(address)
-        if address[1] == base:
-            raise PermissionError("reserved by Windows")
+    def port_free(port):
+        if port >= base:
+            bound.append(port)
+        return port != base  # reserved by Windows
 
     def answer(url, *, timeout):
         checked.append(url)
@@ -213,18 +259,14 @@ def test_ux_session_requires_an_app_page_and_cleans_up_on_error(session, monkeyp
             targets.append({"type": "page", "url": web + "/#/"})
         return BytesIO(json.dumps(targets).encode())
 
-    monkeypatch.setattr(hoc_qa_copies, "socket", SimpleNamespace(
-        AF_INET=2, SOCK_STREAM=1, socket=lambda *_: nullcontext(SimpleNamespace(bind=bind)),
-    ))
+    monkeypatch.setattr(ux_runtime, "pick_ports",
+                        lambda run_id, count: hoc_qa_copies.pick_ports(run_id, count, free=port_free))
     monkeypatch.setattr(hoc_qa_copies, "urlopen", answer)
     monkeypatch.setattr(ux_runtime, "urlopen", list_targets)
     monkeypatch.setattr(hoc_qa_copies, "kill_process_tree", stopped.append)
-    launch_hold = e2e.subprocess.Popen
     chrome = SimpleNamespace(poll=lambda: None, wait=lambda *, timeout: None)
 
     def launch(argv, **kwargs):
-        if argv[0] == "npx-fake":
-            return launch_hold(argv, **kwargs)
         assert Path(argv[3].removeprefix("--user-data-dir=")).is_dir()
         launched.append((argv, kwargs))
         return chrome
@@ -243,7 +285,8 @@ def test_ux_session_requires_an_app_page_and_cleans_up_on_error(session, monkeyp
             test_services.append((name + " dropped", where, admin))
 
     @contextmanager
-    def control_server(where, admin, *, env, argv):
+    def control_server(where, admin, *, env, argv, database):
+        assert database is POLICY.profile.database
         test_services.append(("control", where, admin))
         try:
             yield {"SDLC_QA_CONTROL_URL": "http://127.0.0.1:9", "SDLC_QA_CONTROL_TOKEN": "t"}
@@ -260,16 +303,14 @@ def test_ux_session_requires_an_app_page_and_cleans_up_on_error(session, monkeyp
             assert opens_app, "the session must not yield without an app page"
             vite = (root / ux_runtime.VITE_CONFIG).read_text(encoding="utf-8")
             assert 'import base from "../../../apps/web/vite.config"' in vite
-            assert 'import "react-devtools-cdt-mcp/register";' in vite and '"src/main.tsx"' in vite
+            assert 'import "react-devtools-cdt-mcp/register";' in vite and '"index.html"' in vite
             assert f'replacement: "{register.as_posix()}"' in vite
             assert f'allow: [workspace, "{(store.runtime_root / "qa-tools").as_posix()}"]' in vite
             assert "port:" not in vite and "strictPort" not in vite
-            hold = (root / e2e._DEV_HOLD_CONFIG).read_text(encoding="utf-8")
-            assert 'const web = serverUrl("web");' in hold and "const port = web.port" in hold
-            assert (f'vite --config {ux_runtime.VITE_CONFIG} --port {{port}} --strictPort --host 127.0.0.1"'
-                    '.replace("{port}", port);') in hold
-            assert 'server?.name === "web" ? { ...server, cwd: root, command: webCommand } : { ...server, cwd: root }' in hold
-            assert (root / e2e._DEV_HOLD_SPEC).is_file()
+            app = seen["apps"][0][0]  # the profile's API, and the web served from its sources
+            assert app.build is None and app.processes[:-1] == POLICY.profile.app.api_processes
+            assert app.processes[-1].run == ux_runtime._DEV_SERVER and ux_runtime.VITE_CONFIG in ux_runtime._DEV_SERVER
+            assert dict(app.processes[-1].env) == {"VITE_API_BASE_URL": "{api_url}"} and app.processes[-1].cwd == "."
             assert (services["web_url"], services["api_url"], services["cdp_url"]) == (web, api, cdp)
             assert services["env"]["CI"] == "1"
             mcp = services["mcp"]("reviewer-ux", tmp_path / "review_mcp.log")
@@ -300,17 +341,15 @@ def test_ux_session_requires_an_app_page_and_cleans_up_on_error(session, monkeyp
         assert error.value.error_code == "hoc_ux_session_failed" and clock.now == 30
         chrome_log, = store.run_dir(RUN).glob("artifacts/hoc_ux_chrome_*.log")
         assert str(browser) in str(error.value) and str(chrome_log) in str(error.value)
-    assert seen["stages"] == [("database_ready",), ("database_ready", "migrate_and_seed", "frontend_build")]
-    assert bound == [("127.0.0.1", base), ("127.0.0.1", base + 1)]
-    assert stopped == [chrome] and not profile.exists()
-    hold_argv, _, hold_env = seen["processes"][0]
-    assert db == [(root, hold_env["DATABASE_URL"], [("database_ready",)])]
-    assert hold_argv[-1] == e2e._DEV_HOLD_CONFIG and not Path(hold_env["SDLC_E2E_READY"]).parent.exists()
-    for name in (ux_runtime.VITE_CONFIG, e2e._DEV_HOLD_CONFIG, e2e._DEV_HOLD_SPEC, e2e.AGENT_CONFIG):
+    assert seen["stages"] == [("database_ready",), ("database_ready", "migrate_and_seed")]
+    assert bound == [base, base + 1]
+    assert stopped == [chrome] and not profile.exists() and seen["stopped"] == ["app"]
+    admin = seen["apps"][0][2]["DATABASE_URL"]
+    assert db == [(tools, admin, [("database_ready",)])]
+    for name in (ux_runtime.VITE_CONFIG, e2e.AGENT_CONFIG):
         assert not (root / name).exists()
-    admin = hold_env["DATABASE_URL"]
     # the roles and the control server end before the services (their ExitStack closes first)
-    assert test_services == [(name, root, admin) for name in (
+    assert test_services == [(name, root if name.startswith("control") else tools, admin) for name in (
         "readonly", "writable", "control", "control stopped", "writable dropped", "readonly dropped")]
 
 
@@ -339,8 +378,8 @@ def test_recreate_database_drops_and_creates_the_run_database_from_the_maintenan
 
 
 @pytest.mark.parametrize(("prepared", "boots", "message"), [
-    ("failed", True, "Preparing the database and web build failed"),
-    ("passed", False, "The services did not start"),
+    ("failed", True, "Preparing the database failed"),
+    ("passed", False, "The services did not start.*api exited with 1"),
 ])
 def test_session_fails_closed_and_leaves_nothing_staged(session, prepared, boots, message):
     store, root, seen, _ = session
@@ -420,6 +459,6 @@ def test_selected_tests_uses_json_report_and_logs_each_call(session, monkeypatch
     result = json.loads(artifact.read_bytes())
     assert result["tests"][0]["test"] == tests[0]
     assert ("error" in result) == (not expected)
-    assert len(seen["processes"]) == len(report_paths) == 1
+    assert len(seen["apps"]) == len(report_paths) == 1
     assert report_paths[0].parent == root / "docs/sdlc-local"
     assert not report_paths[0].exists()

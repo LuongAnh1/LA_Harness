@@ -41,9 +41,9 @@ REPORT_DIR = "SDLC_ACCEPTANCE_TESTER_REPORT_DIR"
 
 
 def _copy_runner_packages(source, destination):
-    """Mirror just Playwright, pg and their installed dependencies, preserving npm's nested version layout."""
+    """Mirror just Playwright and its installed dependencies, preserving npm's nested version layout."""
     modules = source.resolve(strict=True)
-    pending = [modules / "@playwright/test", modules / "pg"]
+    pending = [modules / "@playwright/test"]
     copied = set()
     while pending:
         package = pending.pop()
@@ -126,7 +126,7 @@ def _diagnose(lane, check, resources):
 
     modules = Path(resources["modules"])
     # Include the other steps of this AC: the check may use a fixture established earlier in the case.
-    with tempfile.TemporaryDirectory() as tmp, staged_sources(Path(tmp), lane, selected, standalone=True) as stage:
+    with tempfile.TemporaryDirectory() as tmp, staged_sources(Path(tmp), lane, selected) as stage:
         report_file = stage / "report.json"
         result = _execute(stage, ["node", str(modules / "@playwright/test/cli.js"), "test", "--config",
                                   str(stage / "playwright.config.ts"), "--reporter=json"],

@@ -114,7 +114,9 @@ def planner_prompt(
     plan_all: Mapping[str, object],
     requirement: Mapping[str, list[dict[str, str]]],
 ) -> str:
-    roots = plan_all.get("test_rules", {}).get("e2e_roots") or []
+    rules = plan_all.get("test_rules", {})
+    roots = rules.get("e2e_roots") or []
+    unit_suffixes, spec_suffixes = _suffixes(rules)
     bundled = [item for item in plan_all.get("tests", ()) if item.get("bundle")]
     owner_instruction = ""
     if bundled:
@@ -140,9 +142,22 @@ def planner_prompt(
         .replace("{{TESTS}}", test_lines(plan_all))
         .replace("{{CHECK_FILES}}", ", ".join(check_files(plan_all)) or "none")
         .replace("{{E2E_ROOTS}}", ", ".join(f"{root}/" for root in roots) or "the e2e folder")
+        .replace("{{E2E_ROOT}}", roots[0] if roots else "<the e2e folder>")
+        .replace("{{E2E_SUFFIX}}", spec_suffixes[0])
+        .replace("{{UNIT_SUFFIX}}", unit_suffixes[0])
+        .replace("{{NEW_UNIT_TEST}}", " / ".join(f"`X{suffix}`" for suffix in unit_suffixes))
         .replace("{{UI_CALLERS}}", ui_caller_lines(plan_all))
         .replace("{{TEST_OWNERS}}", owner_instruction)
     )
+
+
+def _suffixes(rules: Mapping[str, object]) -> tuple[list[str], list[str]]:
+    """The name endings of unit tests and of browser specs; a Plan input written before 29-12-2026 names neither."""
+
+    both = [str(item) for item in rules.get("test_suffixes") or []]
+    unit = [str(item) for item in rules.get("unit_suffixes") or []] or [item for item in both if ".test." in item]
+    spec = [str(item) for item in rules.get("e2e_suffixes") or []] or [item for item in both if ".spec." in item]
+    return unit or [".test.ts"], spec or [".spec.ts"]
 
 
 def _section(text: str, title: str) -> str:
@@ -202,9 +217,7 @@ def resolve_test(plan_all: Mapping[str, object], path: str, level: str, new: boo
     test) and an error text when the file breaks the rules of plan section 11.3."""
 
     rules = plan_all.get("test_rules") or {}
-    suffixes = [str(item) for item in rules.get("test_suffixes") or []]
-    unit_suffixes = [item for item in suffixes if ".test." in item]
-    spec_suffixes = [item for item in suffixes if ".spec." in item]
+    unit_suffixes, spec_suffixes = _suffixes(rules)
     roots = [str(item).rstrip("/") for item in rules.get("e2e_roots") or []]
     attached = {str(item["path"]): item for item in plan_all.get("tests") or []}
     owner = {path: str(unit["id"]) for unit in plan_all["units"] for path in unit["files"]}
@@ -233,12 +246,12 @@ def resolve_test(plan_all: Mapping[str, object], path: str, level: str, new: boo
         stem = path[: -len(suffix)] if suffix else ""
         source = next((stem + ext for ext in _SOURCE_SUFFIXES if suffix and stem + ext in owner), "")
         if not source or owner[source] in set(plan_all.get("check_units") or []):
-            return None, (f"new unit test {path} must be X.test.ts or X.test.tsx next to a file X.ts or X.tsx that a "
-                          "unit lists in its Files")
+            return None, (f"new unit test {path} must be {' or '.join(f'X{item}' for item in unit_suffixes)} next to a "
+                          "file X.ts or X.tsx that a unit lists in its Files")
         return owner[source], ""
     if any(path.startswith(root + "/") for root in roots) and any(path.endswith(item) for item in spec_suffixes):
         return "integration", ""
-    return None, f"new {level} test {path} must be a .spec.ts file under {', '.join(roots) or 'the e2e folder'}"
+    return None, f"new {level} test {path} must be a {spec_suffixes[0]} file under {', '.join(roots) or 'the e2e folder'}"
 
 
 def test_owner_issues(parsed: Mapping[str, object], plan: Mapping[str, object]) -> list[str]:

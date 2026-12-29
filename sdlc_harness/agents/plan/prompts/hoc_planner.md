@@ -51,11 +51,11 @@ Existing tests that a task may edit (the Harness attached each to the task of th
 {{TESTS}}
 
 - Level `unit`: a unit test run at every merge. Its file is an existing unit test above, or a new file
-  `X.test.ts` / `X.test.tsx` placed next to a file `X.ts` / `X.tsx` that a unit lists in its Files.
+  {{NEW_UNIT_TEST}} placed next to a file `X.ts` / `X.tsx` that a unit lists in its Files.
 - Level `api`: a whole-system check through HTTP and the database, without a browser, run once every group is merged.
 - Level `ui`: a whole-system check that drives the web pages in a browser (Playwright), run once every group is merged.
 - The file of an `api` or `ui` intent is an existing check file of the Design ({{CHECK_FILES}}), an existing e2e test
-  above, or a new `.spec.ts` file under {{E2E_ROOTS}}.
+  above, or a new `{{E2E_SUFFIX}}` file under {{E2E_ROOTS}}.
 - Mark a new file with `(new)` after its path. Prefer extending an existing test file when it already tests that code.
 
 Web units and API units are written by different agents and meet only over HTTP (the cut http edges in the report).
@@ -89,9 +89,9 @@ none
 ## Tests
 | Proves | Level | Drives | Test file | What it checks |
 | --- | --- | --- | --- | --- |
-| AC-n, IMP-n | unit | - | path/to/existing.test.ts | the observable result the test asserts |
-| AC-m | api | - | tests/e2e/new-api-flow.spec.ts (new) | ... |
-| AC-m | ui | U-a, U-b | tests/e2e/new-ui-flow.spec.ts (new) | what the user does on those screens and sees |
+| AC-n, IMP-n | unit | - | path/to/existing{{UNIT_SUFFIX}} | the observable result the test asserts |
+| AC-m | api | - | {{E2E_ROOT}}/new-api-flow{{E2E_SUFFIX}} (new) | ... |
+| AC-m | ui | U-a, U-b | {{E2E_ROOT}}/new-ui-flow{{E2E_SUFFIX}} (new) | what the user does on those screens and sees |
 
 ## Notes
 none

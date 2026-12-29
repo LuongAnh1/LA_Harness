@@ -771,7 +771,7 @@ class _QaStage:
                 # Review every group not yet satisfied at once, then repair all of them in one round (r4 SQ:
                 # reviewing and repairing one group at a time cost about 30 minutes per group and round).
                 pending = [index for index in range(len(groups)) if index not in reviews]
-                with staged_qa_files(self.h, tool_only=True):  # the reviewers' self-check (owner 2026-11-30)
+                with staged_qa_files(self.h):  # the reviewers' self-check (owner 2026-11-30)
                     rows = self._run_jobs(
                         [(self._qa_review, (step, groups[index], all_packets, evidence, index + 1))
                          for index in pending],

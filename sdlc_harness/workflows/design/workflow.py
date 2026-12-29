@@ -18,6 +18,7 @@ from ...core.config import Settings
 from ...workers.phase import require_phase_worker_pin
 from ...core.errors import HarnessError
 from ...storage.runtime import RuntimeStore, utc_now_iso
+from ...verification.policy import verification_policy_for_state
 from ...core.run_state import (
     REPO_DISCOVERY_CONTRACT_STATE_KEY,
     DESIGNER_CONTRACT_STATE_KEY,
@@ -188,6 +189,7 @@ class HocDesignWorkflow(DesignWorkflowState):
                 requirement_markdown=markdown,
                 requirement_trace=trace,
                 component_roots={str(key): list(value) for key, value in roots.items()},
+                test_suffixes=verification_policy_for_state(state, run_id=run_id).profile.test_suffixes,
                 step_review=self.designer_step_review,
                 phase_worker_config=state.get("phase_worker_config"),
                 reviews=run_values(state, self.settings)["design_reviews"],

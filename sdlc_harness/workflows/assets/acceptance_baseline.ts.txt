@@ -1,6 +1,6 @@
 // Acceptance control fixture. The old app has no web adapter in this stage.
+import { createRequire } from "node:module";
 import { test, expect, request } from "@playwright/test";
-import pg from "pg";
 import { recordHttp, recordRows, withActions } from "./baseline-trace";
 export { test, expect };
 export { uniqueName, reseed } from "./sq-fixture";
@@ -29,6 +29,7 @@ export async function requestApi(method: string, path: string, options?: {
 }
 
 export async function readData(sql: string, params?: unknown[]): Promise<unknown[]> {
+  const pg = createRequire(process.env.SDLC_QA_PG!)("pg");  // the Harness's own client
   const client = new pg.Client({ connectionString: process.env.SDLC_QA_DATABASE_URL, connectionTimeoutMillis: 5000,
                                  statement_timeout: 5000 });
   await client.connect();

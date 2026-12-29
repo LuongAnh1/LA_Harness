@@ -24,7 +24,7 @@ from ..storage.locks import RuntimeActionLock
 from ..storage.runtime import RuntimeStore, utc_now_iso
 from ..verification.policy import verification_policy_for_state
 from ..verification.registry import resolve_verification_stage_specs
-from ..verification.runner import VerificationRunner, run_scoped_env
+from ..verification.runner import VerificationRunner, run_database_port, run_scoped_env
 from ..workspaces.agent_worktrees import AgentWorktrees
 from .acceptance.runtime import _must_run
 from .execution.qa.copies import _port_free, pick_ports, start_app
@@ -36,7 +36,7 @@ def _free_scope(run_id: str) -> str:
     """A Compose project of its own whose port is free; Windows reserves port ranges that change between boots."""
 
     scopes = (f"{run_id}-preview-{n}" for n in range(50))
-    scope = next((s for s in scopes if _port_free(int(run_scoped_env(s)["SDLC_POSTGRES_PORT"]))), None)
+    scope = next((s for s in scopes if _port_free(run_database_port(s))), None)
     if scope is None:
         raise HarnessError("preview_failed", "No free port for the preview database.", run_id=run_id)
     return scope
@@ -56,7 +56,7 @@ def run_preview(settings: Settings, store: RuntimeStore, state: dict[str, object
     root = worktrees.root(None)
     note = {"scope": left or _free_scope(run_id), "started_at": utc_now_iso(),
             "commit": worktrees._git(root, "rev-parse", "HEAD").stdout.decode("ascii").strip()}
-    env = {**dict(stages["browser_e2e"].fixed_env), **run_scoped_env(note["scope"])}
+    env = {**dict(stages["browser_e2e"].fixed_env), **run_scoped_env(note["scope"], policy.profile.database)}
 
     def step(name: str, **more: str) -> None:
         store._write_json(status, {**note, "step": name, **more})

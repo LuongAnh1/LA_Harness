@@ -23,6 +23,7 @@ from sdlc_harness.workers.step_review import LlmStepReviewRequired
 from sdlc_harness.storage.runtime import RuntimeStore
 from sdlc_harness.workflows.design import flow as flow
 from sdlc_harness.workflows.design.workflow import HocDesignWorkflow
+from tests._support import bound_profile_snapshot
 from tests.workers.test_codex import phase_runner, phase_worktree
 from tests.design.test_trace import DESIGN, FILES, TRACE as BASE_TRACE
 
@@ -218,7 +219,7 @@ class DesignFlowTests(unittest.TestCase):
         return flow.run_markdown_design(
             settings=self.settings, phase_worker_config=pin_phase_worker(self.settings), store=self.store, run_id=RUN_ID,
             requirement_markdown="# Requirements\n", requirement_trace=TRACE,
-            component_roots={}, step_review=review, **setup,
+            component_roots={}, test_suffixes=(".test.ts",), step_review=review, **setup,
         )
 
     def test_a_run_without_design_reviews_goes_from_the_frame_check_to_the_trace(self) -> None:
@@ -254,7 +255,7 @@ class DesignFlowTests(unittest.TestCase):
         md = trace.with_suffix(".md")
         md.write_text("# Requirement", encoding="utf-8")
         self.store.write_state({"run_id": RUN_ID, "phase_worker_config": pin_phase_worker(self.settings),
-                                "approved_artifacts": {"requirement_trace": str(trace), "requirement_markdown": str(md)}})
+                                "profile_snapshot": bound_profile_snapshot(), "approved_artifacts": {"requirement_trace": str(trace), "requirement_markdown": str(md)}})
         with patch.object(FakeWorker, "turn", side_effect=HarnessError("run_stop_requested", "pause")):
             response = HocDesignWorkflow(self.settings)._run_hoc_design(run_id=RUN_ID)
         self.assertEqual(response["last_error"]["error_code"], "run_stop_requested")
@@ -360,7 +361,8 @@ class DesignFlowTests(unittest.TestCase):
         trace = self.store.write_json_artifact(RUN_ID, "requirement-trace.json", TRACE)
         markdown = self.store.artifact_path(RUN_ID, "requirements.md")
         markdown.write_text("# Requirements\n", encoding="utf-8")
-        state = {"run_id": RUN_ID, "phase_worker_config": pin_phase_worker(pinned), "latest_artifacts": {
+        state = {"run_id": RUN_ID, "phase_worker_config": pin_phase_worker(pinned),
+                 "profile_snapshot": bound_profile_snapshot(), "latest_artifacts": {
             "requirement_trace": self.store.relative(trace), "requirement_markdown_draft": self.store.relative(markdown),
         }}
         for name in FILES:

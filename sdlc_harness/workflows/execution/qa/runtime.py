@@ -24,17 +24,15 @@ from ... import ASSETS
 from ....agents.execution.qa import QA_CONFIG, QA_LOCAL, QA_SELF_CHECK
 from ....core.errors import HarnessError
 from ....core.process import run_bounded
-from ..engine.e2e import _npx, integration_e2e_session
+from ....profiles.repo_profile import BrowserTests
+from ..engine.e2e import _npx, base_config, database_client, integration_e2e_session
 from .control import control_server, seed_argv
 
 OUTPUT = "test-results/hoc-qa"
-_CONFIG = """import base from "../../../playwright.config";
+PG_PATH = "SDLC_QA_PG"  # tells the fixtures where the Harness's own `pg` is (`database_client`)
+_CONFIG = """import base from __CONFIG__;
 
-const servers = Array.isArray(base.webServer) ? base.webServer : [base.webServer];
-const api = servers.find(server => server?.name === "api");
-if (!api?.url) throw new Error("The pinned Playwright config must name the API health server");
-// A parallel QA group runs against its own app copy; the Harness passes its addresses (owner 2026-11-29).
-process.env.SDLC_QA_API_URL ||= new URL(api.url).origin;
+// The Harness starts the app and passes its addresses; a parallel QA group has its own app copy (owner 2026-11-29).
 const web = process.env.SDLC_QA_WEB_URL;
 const use = (base) => ({ ...base, ...(web ? { baseURL: web } : {}), trace: "on" });
 // A journey walks several UI, API and DB steps (SC-15 reseeds twice), longer than the repo's e2e specs it would
@@ -134,15 +132,16 @@ _ADMIN_KEYS = ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB", "SDLC_POSTGR
 
 
 @contextmanager
-def database_role(root, admin, *, seed=False):
-    """Issue temporary table privileges in this database only, then revoke and drop the login."""
+def database_role(tools, admin, *, seed=False):
+    """Issue temporary table privileges in this database only, then revoke and drop the login. `tools` is
+    `database_client`."""
 
     role, password = "sdlc_qa_" + uuid4().hex, uuid4().hex
     parsed = urlsplit(admin)
     readonly = urlunsplit(parsed._replace(netloc=f"{role}:{password}@{parsed.hostname}:{parsed.port}"))
 
     def manage(action):
-        result = run_bounded([_node(), "-e", _ROLE_SQL, action, role, password, "seed" if seed else "read"], cwd=str(root),
+        result = run_bounded([_node(), "-e", _ROLE_SQL, action, role, password, "seed" if seed else "read"], cwd=str(tools),
                               env={**os.environ, "DATABASE_URL": admin}, timeout=30)
         if result.returncode:
             raise _failure(f"Could not {action} the QA read-only database role")
@@ -158,17 +157,18 @@ readonly_role = database_role
 
 
 @contextmanager
-def staged_qa_files(root, *, tool_only=False):
-    """The Harness's QA fixture, config and self-check tool inside H for the session (never committed); `tool_only`
-    stages just the self-check, for a QA review batch (owner 2026-11-30)."""
+def staged_qa_files(root, tests: BrowserTests | None = None):
+    """The Harness's QA fixture, config and self-check tool inside H for the session (never committed); without the
+    repository's browser `tests` just the self-check, for a QA review batch (owner 2026-11-30)."""
 
     local = root / QA_LOCAL
     fixture = (ASSETS / "hoc_qa_fixture.ts.txt").read_text(encoding="utf-8")
     from .self_check import launcher  # imports this module
 
     tool = launcher(Path(__file__).resolve().parents[4], sys.executable)
-    staged = {root / QA_SELF_CHECK: tool} if tool_only else {
-        local / "harness.ts": fixture, root / QA_CONFIG: _CONFIG, root / QA_SELF_CHECK: tool,
+    staged = {root / QA_SELF_CHECK: tool} if tests is None else {
+        local / "harness.ts": fixture, root / QA_SELF_CHECK: tool,
+        root / QA_CONFIG: _CONFIG.replace("__CONFIG__", json.dumps(base_config(tests, QA_LOCAL))),
         root / QA_BROWSER_SLOT: _BROWSER_SLOT}
     written = []
     try:
@@ -192,22 +192,22 @@ def staged_qa_files(root, *, tool_only=False):
             file.unlink(missing_ok=True)
 
 
-def isolated_env(env):
-    """`env` without the database admin credentials (the QA role connects with its read-only URL only)."""
+def isolated_env(env, database, url):
+    """`env` without the database admin credentials: every variable the repository or the Harness reads names `url`."""
 
-    return {**env, **dict.fromkeys(_ADMIN_KEYS, "")}
+    return {**env, **dict.fromkeys(_ADMIN_KEYS, ""), "DATABASE_URL": url, **database.environment(url)}
 
 
 @contextmanager
 def qa_session(root, *, store, run_id, verification_policy):
-    argv = seed_argv(verification_policy) if verification_policy is not None else None
+    profile, argv, tools = verification_policy.profile, seed_argv(verification_policy), database_client(store.runtime_root)
     # fresh_database: QA sessions and evidence runs see migrations, the seed and their own journeys only (2026-11-30)
     with integration_e2e_session(root, store=store, run_id=run_id, verification_policy=verification_policy,
                                  artifact_prefix="hoc_qa", fresh_database=True) as env, \
-            readonly_role(root, env["DATABASE_URL"]) as readonly, \
-            staged_qa_files(root), control_server(root, env["DATABASE_URL"], env=env, argv=argv) as control:
-        yield {**isolated_env(env), "SDLC_E2E_CONFIG": QA_CONFIG, "DATABASE_URL": readonly,
-               "SDLC_QA_DATABASE_URL": readonly, **control}
+            readonly_role(tools, env["DATABASE_URL"]) as readonly, staged_qa_files(root, profile.browser_tests), \
+            control_server(root, env["DATABASE_URL"], env=env, argv=argv, database=profile.database) as control:
+        yield {**isolated_env(env, profile.database, readonly), "SDLC_E2E_CONFIG": QA_CONFIG,
+               "SDLC_QA_DATABASE_URL": readonly, PG_PATH: str(tools / "package.json"), **control}
 
 
 @contextmanager
@@ -219,17 +219,18 @@ def qa_group_session(root, roles, *, store, run_id, verification_policy, browser
 
     from .copies import Copies, app_copies  # imports this module
 
-    argv = seed_argv(verification_policy) if verification_policy is not None else None
+    profile, argv, tools = verification_policy.profile, seed_argv(verification_policy), database_client(store.runtime_root)
     with app_copies(root, roles, store=store, run_id=run_id, verification_policy=verification_policy) as copies, \
-            staged_qa_files(root), ExitStack() as roles_stack:
+            staged_qa_files(root, profile.browser_tests), ExitStack() as roles_stack:
         def env_for(name):
             copy = copies[name] if name in copies else copies.add(name)
-            readonly = roles_stack.enter_context(readonly_role(root, copy["admin_url"]))
-            control = roles_stack.enter_context(control_server(root, copy["admin_url"], env=copy["env"], argv=argv,
-                                                               browser_gate=browser_gate, holder=name))
-            return {**isolated_env(copy["env"]), "SDLC_E2E_CONFIG": QA_CONFIG, "DATABASE_URL": readonly,
+            readonly = roles_stack.enter_context(readonly_role(tools, copy["admin_url"]))
+            control = roles_stack.enter_context(control_server(
+                root, copy["admin_url"], env=copy["env"], argv=argv, database=profile.database,
+                browser_gate=browser_gate, holder=name))
+            return {**isolated_env(copy["env"], profile.database, readonly), "SDLC_E2E_CONFIG": QA_CONFIG,
                     "SDLC_QA_DATABASE_URL": readonly, "SDLC_QA_API_URL": copy["api_url"],
-                    "SDLC_QA_WEB_URL": copy["web_url"], **control}
+                    "SDLC_QA_WEB_URL": copy["web_url"], PG_PATH: str(tools / "package.json"), **control}
 
         envs = Copies(env_for)
         for name in list(copies):

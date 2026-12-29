@@ -49,8 +49,8 @@ AX = {"id": "listitem", "impact": "serious", "help": "Use a list", "helpUrl": "h
 def test_sa_keeps_sq_journeys_out_of_the_su_write_scope():
     files = ["tests/qa/sc-1.qa.ts", "tests/e2e/editor.spec.ts"]
     rows = [{"files": files, "status": "fixed"}]
-    assert not check_ux_files(files, rows, web_package=WEB)
-    issues = check_ux_files(files, rows, web_package=WEB, acceptance=True)
+    assert not check_ux_files(files, rows, web_package=WEB, e2e_folder="tests/e2e")
+    issues = check_ux_files(files, rows, web_package=WEB, e2e_folder="tests/e2e", acceptance=True)
     assert [(issue["file"], issue["code"]) for issue in issues] == [(files[0], "UX1")]
 
 

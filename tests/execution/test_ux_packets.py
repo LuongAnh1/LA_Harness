@@ -154,7 +154,8 @@ def test_file_gate_allows_ux_and_ax_in_web_including_unit_tests():
                                   ("UX-1", "fixed", f"{errors_file}, {WEB_TEST}, {unchanged}", ""),
                                   ("UX-2", "rejected", unlisted, "Conflict with AC-1")),
                              ax_ids=["AX-1"], ux_ids=["UX-1", "UX-2"])
-    issues = check_ux_files([FILE, api_file, errors_file, WEB_TEST, unlisted], rows, web_package="apps/web")
+    issues = check_ux_files([FILE, api_file, errors_file, WEB_TEST, unlisted], rows, web_package="apps/web",
+                            e2e_folder="tests/e2e")
     assert {(issue["code"], issue["file"]) for issue in issues} == {
         ("UX1", api_file), ("UX3", unlisted), ("UX3", unchanged),
     }
@@ -166,10 +167,11 @@ def test_file_gate_lets_ux_adapt_journeys_and_browser_specs_only(web_package):
     allowed = ["tests/qa/sc-1.qa.ts", "tests/e2e/editor.spec.ts"]
     refused = ["tests/qa/helpers.ts", "docs/sdlc-local/qa/harness.ts" if web_package == "." else "apps/api/src/x.ts"]
     rows = parse_ux_fixes(fixes(("AX-1", "fixed", ", ".join(allowed + refused), "")), ax_ids=["AX-1"], ux_ids=[])
-    issues = check_ux_files(allowed + refused, rows, web_package=web_package)
+    issues = check_ux_files(allowed + refused, rows, web_package=web_package, e2e_folder="tests/e2e")
     assert sorted(issue["file"] for issue in issues if issue["code"] == "UX1") == sorted(
         file for file in refused if web_package != "." or file.startswith("tests/qa/"))
-    assert all(ux_test(file) for file in allowed) and not any(ux_test(file) for file in refused)
+    assert all(ux_test(file, "tests/e2e") for file in allowed)
+    assert not any(ux_test(file, "tests/e2e") for file in refused) and not ux_test(allowed[1], "checks/browser")
 
 
 @pytest.mark.parametrize("verdict", ["resolved", "not_resolved", "regressed", "rejection_accepted", "rejection_refused"])
@@ -266,7 +268,8 @@ def test_packets_carry_web_evidence_and_self_check_instructions():
                            ac_web={"SC-1": {"AC-1": "Save draft button"}}, web_url=url,
                            checks=["npm run typecheck", "npm run test:unit"], guidance=guidance,
                            journeys="npx.cmd playwright test <spec files> --config qa.config.ts",
-                           browser_specs="npx.cmd playwright test <spec files> --config e2e.config.ts")
+                           browser_specs="npx.cmd playwright test <spec files> --config e2e.config.ts",
+                           e2e_folder="tests/e2e")
     assert data in packet and "looks worse" not in packet and "look worse to suit an unusual test value" in packet
     assert f'`{cli} search "<query>"`' in packet and "where the skill says npx" in packet
     for phrase in (view, url, "AX-1 serious listitem", ".errors > li", "desktop, phone", "SC-1-T1-S1", "Use a list",

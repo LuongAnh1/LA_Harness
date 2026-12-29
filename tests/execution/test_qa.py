@@ -34,6 +34,8 @@ from sdlc_harness.agents.execution.qa import (
     review_packet,
 )
 from sdlc_harness.core.errors import HarnessError
+from sdlc_harness.profiles import RepoProfile, get_repo_profile
+from sdlc_harness.verification.policy import VerificationStagePolicy
 from sdlc_harness.workers.codex import forbidden_command
 from sdlc_harness.workflows.execution.qa import evidence as qa, runtime as runtime
 from sdlc_harness.workflows.execution import flow
@@ -301,6 +303,19 @@ def _journeys(root, packet_name, ok_result):
     return ok_result + "".join(f"| {sc} | tests/qa/sc-{sc[3:]}.qa.ts | pass | evidence |\n" for sc in group) + "DONE"
 
 
+PROFILE = get_repo_profile("typescript_fullstack_v1")
+
+
+def renamed_policy():
+    source = PROFILE.to_dict()
+    source["database"]["env"] = {"STORE_DSN": "{database_url}"}
+    source["browser_tests"]["config"] = "checks/pw.config.ts"
+    return VerificationStagePolicy(RepoProfile.from_dict(source))
+
+
+RENAMED = renamed_policy()
+
+
 def test_reseed_control_runs_the_profile_seed_on_the_sessions_database_behind_a_token(tmp_path):
     """Owner 2026-11-30 (SC-15): `reseed()` asks the Harness to run the seed; the agent never gets write access."""
 
@@ -316,7 +331,8 @@ def test_reseed_control_runs_the_profile_seed_on_the_sessions_database_behind_a_
         return SimpleNamespace(returncode=0, stdout="seeded", stderr="")
 
     admin = "postgresql://admin:secret@127.0.0.1:5444/run_qa_g1"
-    with control.control_server(tmp_path, admin, env={"X": "1"}, argv=["npm", "run", "db:seed"], runner=runner) as keys:
+    with control.control_server(tmp_path, admin, env={"X": "1"}, argv=["npm", "run", "db:seed"], runner=runner,
+                                database=PROFILE.database) as keys:
         url = keys["SDLC_QA_CONTROL_URL"] + "/reseed"
         with pytest.raises(HTTPError) as refused:
             urlopen(Request(url, method="POST", headers={"X-SDLC-Token": "wrong"}), timeout=5)
@@ -325,7 +341,7 @@ def test_reseed_control_runs_the_profile_seed_on_the_sessions_database_behind_a_
                      timeout=5) as response:
             assert json.loads(response.read())["ok"] is True
     assert ran == [(["npm", "run", "db:seed"], admin)]
-    with control.control_server(tmp_path, admin, env={}, argv=None) as keys:
+    with control.control_server(tmp_path, admin, env={}, argv=None, database=PROFILE.database) as keys:
         assert keys == {}  # a profile without a seed command offers no reseed()
     fixture = (ASSETS / "hoc_qa_fixture.ts.txt").read_text(encoding="utf-8")
     checker = (ASSETS / "hoc_qa_source.cjs").read_text(encoding="utf-8")
@@ -680,8 +696,9 @@ def test_qa_group_session_gives_each_copy_its_own_read_only_role(tmp_path, monke
     monkeypatch.setattr(runtime, "run_bounded", command)
     from sdlc_harness.workflows.execution.qa.resources import BrowserQueue
 
-    with runtime.qa_group_session(tmp_path, ["qa-g1", "qa-g2"], store=None, run_id="run",
-                                  verification_policy=None, browser_gate=BrowserQueue(probe=lambda: 9000)) as envs:
+    monkeypatch.setattr(runtime, "database_client", lambda runtime_root: tmp_path / "qa-tools")
+    with runtime.qa_group_session(tmp_path, ["qa-g1", "qa-g2"], store=SimpleNamespace(runtime_root=tmp_path), run_id="run",
+                                  verification_policy=RENAMED, browser_gate=BrowserQueue(probe=lambda: 9000)) as envs:
         assert (tmp_path / QA_CONFIG).is_file() and (tmp_path / QA_SELF_CHECK).is_file()
         assert (tmp_path / runtime.QA_BROWSER_SLOT).is_file()  # the QA config's globalSetup takes a browser slot
         assert all(env["SDLC_QA_BROWSER_QUEUE"] == "1" and env["SDLC_QA_CONTROL_URL"] for env in envs.values())
@@ -689,6 +706,8 @@ def test_qa_group_session_gives_each_copy_its_own_read_only_role(tmp_path, monke
         assert envs["qa-g2"]["SDLC_QA_API_URL"] == "http://127.0.0.1:41001"
         assert all(env["DATABASE_URL"].startswith("postgresql://sdlc_qa_") and env["POSTGRES_PASSWORD"] == ""
                    for env in envs.values())
+        # Every name the repo reads the address under names the read-only role, never the admin.
+        assert all(env["STORE_DSN"] == env["DATABASE_URL"] and "secret" not in str(env) for env in envs.values())
         assert envs["qa-g1"]["DATABASE_URL"].endswith("/run_qa_g1") and envs["qa-g2"]["DATABASE_URL"].endswith("/run_qa_g2")
         added = envs.add("qa-g3")  # a copy added later gets its read-only role and control server too
         assert added["DATABASE_URL"].endswith("/run_qa_g3") and added["SDLC_QA_API_URL"] == "http://127.0.0.1:41002"
@@ -786,7 +805,7 @@ def test_control_server_serves_browser_slots_behind_its_token(tmp_path):
     from sdlc_harness.workflows.execution.qa import resources as hoc_resources
 
     queue = hoc_resources.BrowserQueue(probe=lambda: 9000, interval=0.01)
-    with control.control_server(tmp_path, "postgresql://a@127.0.0.1:5444/db", env={}, argv=None,
+    with control.control_server(tmp_path, "postgresql://a@127.0.0.1:5444/db", env={}, argv=None, database=PROFILE.database,
                                 browser_gate=queue, holder="qa-c2") as keys:
         assert keys["SDLC_QA_BROWSER_QUEUE"] == "1"
         url, token = keys["SDLC_QA_CONTROL_URL"], keys["SDLC_QA_CONTROL_TOKEN"]
@@ -1100,6 +1119,7 @@ def test_qa_session_stages_readonly_fixture_and_drops_role(tmp_path, monkeypatch
     def services(*_, **kwargs):
         assert kwargs["artifact_prefix"] == "hoc_qa"
         yield {"DATABASE_URL": "postgresql://admin:secret@127.0.0.1:5444/run", "POSTGRES_PASSWORD": "secret",
+               "STORE_DSN": "postgresql://admin:secret@127.0.0.1:5444/run",
                "PLAYWRIGHT_BROWSERS_PATH": "fixture"}
 
     def command(argv, **kwargs):
@@ -1112,14 +1132,17 @@ def test_qa_session_stages_readonly_fixture_and_drops_role(tmp_path, monkeypatch
     monkeypatch.setattr(runtime, "integration_e2e_session", services)
     monkeypatch.setattr(runtime, "_node", lambda: "fake-node")
     monkeypatch.setattr(runtime, "run_bounded", command)
-    with runtime.qa_session(tmp_path, store=None, run_id="run", verification_policy=None) as env:
+    monkeypatch.setattr(runtime, "database_client", lambda runtime_root: tmp_path / "qa-tools")
+    pinned = {"store": SimpleNamespace(runtime_root=tmp_path), "run_id": "run", "verification_policy": RENAMED}
+    with runtime.qa_session(tmp_path, **pinned) as env:
         contents = (tmp_path / QA_LOCAL / "harness.ts").read_text(encoding="utf-8")
-        assert 'pg.types.setTypeParser(1114, v => new Date(v.replace(" ", "T") + "Z"))' in contents
+        assert 'pg.types.setTypeParser(1114, (v: string) => new Date(v.replace(" ", "T") + "Z"))' in contents
+        assert env[runtime.PG_PATH] == str(tmp_path / "qa-tools/package.json") and 'from "pg"' not in contents
         assert '"BEGIN READ ONLY"' in contents and '"COMMIT"' in contents
-        assert env["DATABASE_URL"] == env["SDLC_QA_DATABASE_URL"]
-        assert env["DATABASE_URL"].startswith("postgresql://sdlc_qa_") and "secret" not in env.values()
+        assert env["DATABASE_URL"] == env["SDLC_QA_DATABASE_URL"] == env["STORE_DSN"]
+        assert env["DATABASE_URL"].startswith("postgresql://sdlc_qa_") and "secret" not in str(env)
         config = (tmp_path / QA_CONFIG).read_text(encoding="utf-8")
-        assert 'trace: "on"' in config and "webServer: undefined" in config
+        assert 'import base from "../../../checks/pw.config"' in config and 'trace: "on"' in config and "webServer: undefined" in config
         tool = (tmp_path / QA_SELF_CHECK).read_text(encoding="utf-8")  # the gates, as a tool in the session
         assert "from sdlc_harness.workflows.execution.qa.self_check import main" in tool
         assert repr(os.path.abspath(sys.executable)) in tool  # re-runs itself with the Harness's Python
@@ -1129,12 +1152,12 @@ def test_qa_session_stages_readonly_fixture_and_drops_role(tmp_path, monkeypatch
     # A killed run left the Harness's own files: identical text is reused, edited text still stops the session.
     fixture = (ASSETS / "hoc_qa_fixture.ts.txt").read_text(encoding="utf-8")
     (tmp_path / QA_LOCAL / "harness.ts").write_text(fixture, encoding="utf-8")
-    with runtime.qa_session(tmp_path, store=None, run_id="run", verification_policy=None):
+    with runtime.qa_session(tmp_path, **pinned):
         pass
     assert not (tmp_path / QA_LOCAL / "harness.ts").exists()
     (tmp_path / QA_LOCAL / "harness.ts").write_text(fixture + "\n// planted\n", encoding="utf-8")
     with pytest.raises(HarnessError, match="Unexpected existing QA fixture or config"):
-        with runtime.qa_session(tmp_path, store=None, run_id="run", verification_policy=None):
+        with runtime.qa_session(tmp_path, **pinned):
             pass
 
 
@@ -1368,7 +1391,8 @@ def test_ux_self_check_fixes_reads_draft_and_runs_scope_gate_on_changed_files(tm
     check = tmp_path / UX_CHECK
     check.parent.mkdir(parents=True)
     path = "apps/web/src/pages/ArticlePage.test.tsx"
-    check.write_text(json.dumps({"ax_ids": [], "ux_ids": ["UX-1"], "web_package": "apps/web"}), encoding="utf-8")
+    check.write_text(json.dumps({"ax_ids": [], "ux_ids": ["UX-1"], "web_package": "apps/web",
+                                 "e2e_folder": "tests/e2e"}), encoding="utf-8")
     draft = check.with_name("answer-ux.md")
     draft.write_text(f"## UX fixes\n| ID | Status | Files | Evidence |\n| --- | --- | --- | --- |\n"
                      f"| UX-1 | fixed | {path} | |\n", encoding="utf-8")

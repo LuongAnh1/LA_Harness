@@ -7,14 +7,16 @@ from pathlib import Path
 import threading
 from uuid import uuid4
 
+from .e2e import fresh_run_database
 from .merge_queue import GateResult
 from ....core.errors import HarnessError
 from ....verification.policy import VerificationStagePolicy
 from ....storage.runtime import RuntimeStore
 from ....verification.registry import resolve_verification_stage_specs
-from ....verification.runner import VerificationRunner
+from ....verification.runner import DATABASE_STAGES, VerificationRunner
 
 _GATE_LOCK = threading.Lock()
+_GATE_DATABASE = "sdlc_gate"
 
 
 def make_merge_gate(
@@ -29,7 +31,8 @@ def make_merge_gate(
     required_green_unit_files: frozenset[str] = frozenset(),
     typecheck_only: bool = False,
 ) -> Callable[[Path], GateResult]:
-    """Adapt the pinned verification runner to the merge queue and retain its evidence."""
+    """Adapt the pinned verification runner to the merge queue and retain its evidence. When the profile says unit tests
+    need a database, each gate gets its own fresh one, apart from the one a running app uses."""
 
     runner = VerificationRunner()
 
@@ -43,21 +46,25 @@ def make_merge_gate(
         if ((unit_file is not None and (extras or allowed_red_unit_files or finding_unit_files or required_green_unit_files))
                 or (typecheck_only and (extras or unit_file is not None or allowed_red_unit_files
                                        or finding_unit_files or required_green_unit_files))
-                or extras - {"database_ready", "migrate_and_seed"} or len(extras) != len(extra_stage_ids)
+                or extras - set(DATABASE_STAGES) or len(extras) != len(extra_stage_ids)
                 or not selected <= set(verification_policy.stage_ids)):
             raise HarnessError(
                 "verification_stage_policy_invalid", "Invalid H-OC merge gate stages for the run policy.", run_id=run_id,
             )
-        report = "unit" in selected and any(
-            spec.stage_id == "unit" and spec.result_report is not None
-            for spec in resolve_verification_stage_specs(verification_policy)
-        )
+        specs = [spec for spec in resolve_verification_stage_specs(verification_policy)
+                 if spec.stage_id in selected - extras]
+        report = any(spec.stage_id == "unit" and spec.result_report is not None for spec in specs)
         if not report and (unit_file is not None or allowed_red_unit_files or finding_unit_files or required_green_unit_files):
             raise HarnessError(
                 "verification_stage_policy_invalid", "The unit stage has no per-test result report.", run_id=run_id,
             )
         report_options = {"report_unit_tests": True, "unit_file": unit_file} if report else {}
         with _GATE_LOCK:
+            if any(spec.run_scoped for spec in specs):
+                selected |= set(DATABASE_STAGES)
+                fresh_run_database(root, store=store, run_id=run_id, verification_policy=verification_policy,
+                                   database_name=_GATE_DATABASE)
+                report_options["database_name"] = _GATE_DATABASE
             result = runner.run_harness_stages(
                 target_path=root, run_id=run_id, verification_policy=verification_policy,
                 stage_ids=tuple(stage for stage in verification_policy.stage_ids if stage in selected),

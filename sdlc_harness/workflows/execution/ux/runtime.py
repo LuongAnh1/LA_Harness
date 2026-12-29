@@ -26,22 +26,25 @@ from ....agents.execution.qa import QA_LOCAL
 from ....core.errors import HarnessError
 from ....workers.codex import CodexMcp
 from ....core.process import run_bounded
-from ..engine.e2e import integration_e2e_session
+from ..engine.e2e import database_client, integration_e2e_session
 from ..qa.control import control_server, seed_argv
 from ..qa.copies import _stop, _wait_up, pick_ports
-from ..qa.runtime import database_role, isolated_env, readonly_role
+from ..qa.runtime import PG_PATH, database_role, isolated_env, readonly_role
 from .dossier import CHROME_DEVTOOLS_MCP_VERSION, _tool_script, axe_script, mcp_tools
 
 VITE_CONFIG = f"{QA_LOCAL}/vite.ux.config.ts"
-_WEB_COMMAND = f"npx --offline vite --config {VITE_CONFIG} --port {{port}} --strictPort --host 127.0.0.1"
-_VITE_TEXT = r'''import { fileURLToPath } from "node:url";
+_DEV_SERVER = ("npx", "--offline", "vite", "--config", VITE_CONFIG, "--port", "{web_port}", "--strictPort", "--host", "127.0.0.1")
+_VITE_TEXT = r'''import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { defineConfig, mergeConfig, type Plugin } from "vite";
 import base from __BASE_CONFIG__;
 
 const workspace = fileURLToPath(new URL("../../../", import.meta.url));
 const web = path.resolve(workspace, __WEB_PACKAGE__);
-const main = path.join(web, "src/main.tsx").replace(/\\/g, "/");
+const entry = /<script[^>]*\ssrc="([^"]+)"/.exec(readFileSync(path.join(web, "index.html"), "utf8"))?.[1];
+if (!entry) throw new Error("index.html of the web package loads no script");
+const main = path.join(web, entry).replace(/\\/g, "/");
 const inject: Plugin = {
   name: "sdlc-ux-register", enforce: "pre",
   transform(code, id) {
@@ -168,19 +171,20 @@ def ux_session(root: Path, *, store, run_id: str, verification_policy, web_packa
     try:
         vite_path.write_text(vite_text, encoding="utf-8")
         with integration_e2e_session(root, store=store, run_id=run_id, verification_policy=verification_policy,
-                                     artifact_prefix="hoc_ux", fresh_database=True, web_command=_WEB_COMMAND) as env, \
+                                     artifact_prefix="hoc_ux", fresh_database=True, dev_server=_DEV_SERVER) as env, \
                 tempfile.TemporaryDirectory(prefix="sdlc-ux-chrome-", ignore_cleanup_errors=True) as profile, \
                 ExitStack() as tests:
-            web_url, api_url = env["SDLC_UX_WEB_URL"], env["SDLC_UX_API_URL"]
+            web_url, api_url = env["SDLC_QA_WEB_URL"], env["SDLC_QA_API_URL"]
+            database, pg = verification_policy.profile.database, database_client(runtime_root)
             # What ux's own test runs use (owner 2026-12-01): the reseed control, this session's origins and two database
             # roles, never the admin credentials. Journeys read only and measure every web step as the Harness does; the
             # browser specs clean up by SQL, so they may write to this session's fresh database (owner 2026-12-27).
-            readonly = tests.enter_context(readonly_role(root, env["DATABASE_URL"]))
-            writable = tests.enter_context(database_role(root, env["DATABASE_URL"], seed=True))
-            control = tests.enter_context(control_server(root, env["DATABASE_URL"], env=env,
+            readonly = tests.enter_context(readonly_role(pg, env["DATABASE_URL"]))
+            writable = tests.enter_context(database_role(pg, env["DATABASE_URL"], seed=True))
+            control = tests.enter_context(control_server(root, env["DATABASE_URL"], env=env, database=database,
                                                          argv=seed_argv(verification_policy)))
-            test_env = {**isolated_env(env), "DATABASE_URL": writable, "SDLC_QA_DATABASE_URL": readonly,
-                        "SDLC_QA_API_URL": api_url, "SDLC_QA_WEB_URL": web_url, **control,
+            test_env = {**isolated_env(env, database, writable), "SDLC_QA_DATABASE_URL": readonly,
+                        PG_PATH: str(pg / "package.json"), **control,
                         "SDLC_QA_UX": "1", "SDLC_QA_UX_PRINT": "1", "SDLC_QA_AXE_PATH": str(axe)}
             port, = pick_ports(run_id, 1)
             cdp_url = f"http://127.0.0.1:{port}"

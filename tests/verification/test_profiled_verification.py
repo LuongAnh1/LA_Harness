@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -17,11 +18,14 @@ from sdlc_harness.core.errors import HarnessError
 from sdlc_harness.core.process import run_bounded
 from sdlc_harness.profiles import RepoProfile, get_repo_profile
 from sdlc_harness.verification.policy import VerificationStagePolicy
+from sdlc_harness.verification.runner import run_scoped_env
 from sdlc_harness.verification import (
     VerificationRunner,
     resolve_verification_preparation_specs,
     resolve_verification_stage_specs,
 )
+
+from tests._support import REPO_ROOT
 
 
 class RunBoundedTest(unittest.TestCase):
@@ -54,8 +58,9 @@ class RunBoundedTest(unittest.TestCase):
         self.assertIn("started", caught.exception.output or "")
 
 
-# Package scripts of the Harness-owned v2 stages (database, build, health, e2e, cleanup).
-V2_HARNESS_SCRIPTS = ("db:up", "db:migrate", "db:seed", "db:smoke", "build:web", "verify:bootstrap", "test:e2e", "db:down")
+# Package scripts of the Harness-owned v2 stages (database, build, health, e2e). The Harness starts Postgres itself.
+V2_HARNESS_SCRIPTS = ("db:migrate", "db:seed", "db:smoke", "build:web", "verify:bootstrap", "test:e2e")
+COMPOSE = ["compose", "-f", str(REPO_ROOT / "sdlc_harness/verification/postgres.compose.yaml")]
 
 
 class ProfiledVerificationTest(unittest.TestCase):
@@ -143,7 +148,7 @@ class ProfiledVerificationTest(unittest.TestCase):
         self.assertIn("current inputs", second.preparation_results[0].reason)
         self.assertEqual(run.call_count, 1 + 2 * self._stage_calls())
         self.assertEqual(run.call_args_list[0].args[0], ["npm", "ci"])
-        self.assertEqual(run.call_args_list[1].args[0], ["npm", "run", "db:up"])
+        self.assertEqual(run.call_args_list[1].args[0][1:4], COMPOSE)
         marker = self.target / "node_modules" / ".sdlc-harness-dependency-setup.json"
         self.assertTrue(marker.is_file())
 
@@ -338,7 +343,7 @@ class ProfiledVerificationTest(unittest.TestCase):
         self.assertEqual(run.call_count, self._stage_calls())
         self.assertEqual(which.call_args_list[0].kwargs["path"], "safe-path")
         argvs = [call.args[0] for call in run.call_args_list]
-        self.assertEqual(argvs[0], ["C:/npm.cmd", "run", "db:up"])
+        self.assertEqual(argvs[0][1:], [*COMPOSE, "up", "-d", "--wait", "postgres"])
         self.assertIn(["C:/npm.cmd", "run", "typecheck"], argvs)
         self.assertIn(["C:/npm.cmd", "run", "test:unit"], argvs)
         self.assertEqual(
@@ -439,7 +444,7 @@ class ProfiledVerificationTest(unittest.TestCase):
                 stage_ids=self.policy.stage_ids,
                 verification_policy=self.policy,
             )
-        self.assertIn("db:up", missing_script.reason)
+        self.assertIn("db:migrate", missing_script.reason)
         run.assert_not_called()
 
         (self.target / "package.json").write_text(
@@ -458,7 +463,7 @@ class ProfiledVerificationTest(unittest.TestCase):
                 stage_ids=self.policy.stage_ids,
                 verification_policy=self.policy,
             )
-        self.assertIn("npm", missing_npm.reason)
+        self.assertIn("docker", missing_npm.reason)
         run.assert_not_called()
 
     def run_pipeline(self, fail_stage="", fail_stderr=""):
@@ -488,6 +493,28 @@ class ProfiledVerificationTest(unittest.TestCase):
             self.assertEqual(url.path.lstrip("/"), env["POSTGRES_DB"])
             self.assertEqual(str(url.port), env["SDLC_POSTGRES_PORT"])
 
+    def test_the_compose_file_reads_only_what_the_harness_gives_it(self) -> None:
+        scoped = run_scoped_env("run_x", self.policy.profile.database)
+        text = Path(COMPOSE[-1]).read_text(encoding="utf-8")
+        self.assertLessEqual(set(re.findall(r"(?<!\$)\$\{(\w+)", text)), set(scoped))
+        self.assertEqual(scoped["SDLC_POSTGRES_IMAGE"], self.policy.profile.database.image)
+
+    def test_a_repo_reads_the_database_address_under_its_own_names(self) -> None:
+        source = self.policy.profile.to_dict()
+        source["database"]["env"] = {"STORE_DSN": "{database_url}?schema=public"}
+        source["unit"]["needs"] = ["database"]
+        self.policy = VerificationStagePolicy(RepoProfile.from_dict(source))
+        _, run = self.run_pipeline()
+
+        envs = {call.args[0][-1]: call.kwargs["env"] for call in run.call_args_list}
+        for command in ("db:migrate", "db:seed", "test:unit", "test:e2e"):
+            self.assertEqual(envs[command]["STORE_DSN"], envs[command]["DATABASE_URL"] + "?schema=public")
+        self.assertNotIn("STORE_DSN", envs["typecheck"])
+
+        other = run_scoped_env("run_x", self.policy.profile.database, "sdlc_gate")
+        self.assertTrue(other["STORE_DSN"].endswith("/sdlc_gate?schema=public"))
+        self.assertEqual(other["POSTGRES_DB"], run_scoped_env("run_x", self.policy.profile.database)["POSTGRES_DB"])
+
     def test_database_authentication_failure_is_environment(self) -> None:
         result, run = self.run_pipeline(
             fail_stage="db:migrate",
@@ -495,7 +522,7 @@ class ProfiledVerificationTest(unittest.TestCase):
             "credentials for `postgres` are not valid.",
         )
         self.assertEqual((result.status, result.failure_kind), ("failed", "environment"))
-        self.assertEqual(run.call_args_list[-1].args[0], ["npm", "run", "db:down"])
+        self.assertEqual(run.call_args_list[-1].args[0][1:], [*COMPOSE, "down", "--volumes", "--remove-orphans"])
 
     def test_stage_results_record_env_names_by_source_without_secret_values(self) -> None:
         result, run = self.run_pipeline()

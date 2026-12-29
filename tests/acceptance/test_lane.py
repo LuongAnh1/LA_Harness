@@ -279,7 +279,8 @@ def test_collect_baseline_facts_uses_pinned_tree_and_seeded_database_without_api
     monkeypatch.setattr(acceptance_runtime, "verification_stage_policy_from_snapshot", lambda *a, **kw: policy)
     monkeypatch.setattr(acceptance_runtime, "resolve_verification_stage_specs", lambda *a, **kw: [ready, seed])
     monkeypatch.setattr(acceptance_runtime, "seed_argv", lambda *a, **kw: ["seed"])
-    monkeypatch.setattr(acceptance_runtime, "run_scoped_env", lambda run_id: {"DATABASE_URL": admin_url})
+    monkeypatch.setattr(acceptance_runtime, "run_scoped_env", lambda run_id, database: {"DATABASE_URL": admin_url})
+    monkeypatch.setattr(acceptance_runtime, "database_client", lambda runtime_root: tmp_path / "qa-tools")
     monkeypatch.setattr(acceptance_runtime, "_baseline_worktree", worktree)
     monkeypatch.setattr(acceptance_runtime, "_database", lambda root, url, action, template, name: actions.append((action, name)))
     monkeypatch.setattr(acceptance_runtime, "_must_run", record_stage)
@@ -287,7 +288,8 @@ def test_collect_baseline_facts_uses_pinned_tree_and_seeded_database_without_api
     monkeypatch.setattr(acceptance_runtime.subprocess, "Popen", lambda *a, **kw: pytest.fail("facts must not start the API"))
 
     monkeypatch.setattr(acceptance_runtime, "prepare_blind_compiler", lambda root, modules: None)
-    facts = acceptance_runtime.collect_baseline_facts(settings, SimpleNamespace(run_dir=lambda _: tmp_path), RUN, state, base_sha)
+    facts = acceptance_runtime.collect_baseline_facts(settings, SimpleNamespace(run_dir=lambda _: tmp_path, runtime_root=tmp_path),
+                                                      RUN, state, base_sha)
     assert facts == {"schema": "acceptance_baseline_facts_v1", "base_sha": base_sha,
                      "tables": {"User": ["username", "email", "password"]}, "keys": keys,
                      "seed_accounts": [{"username": "alice", "email": "alice@example.test"}],
@@ -2092,8 +2094,8 @@ def test_an_empty_evidence_file_makes_only_its_check_an_error(tmp_path):
     assert "aria is empty" in step["error"]["message"] and "aria" not in step["attachments"]
 
 
-def test_staged_config_takes_the_app_origins_from_the_repository_config(tmp_path):
-    # r5 2026-12-04: the SA evidence run got no SDLC_QA_API_URL/WEB_URL; 128 of 132 checks failed on "Invalid URL".
+def test_staged_config_takes_the_app_origin_from_the_session(tmp_path):
+    # Every session names the app's addresses (r5 2026-12-04: without them 128 of 132 checks failed on "Invalid URL").
     checks = parse_checks(SA_CHECK, {"AC-1"})
     lane_dir = tmp_path / "lane"
     (lane_dir / "tests").mkdir(parents=True)
@@ -2108,9 +2110,7 @@ def test_staged_config_takes_the_app_origins_from_the_repository_config(tmp_path
     with acceptance_runtime.staged_sources(baseline, lane_dir, checks, full=True) as stage:
         config = (stage / "playwright.config.ts").read_text(encoding="utf-8")
         tsconfig = json.loads((stage / "tsconfig.json").read_text(encoding="utf-8"))
-    assert config.startswith('import base from "../playwright.config";')
-    assert 'process.env.SDLC_QA_API_URL ||= origin("api")' in config
-    assert 'process.env.SDLC_QA_WEB_URL ||= String(base.use?.baseURL ?? "") || origin("web")' in config
+    assert config.startswith("export default {")  # nothing of the repository's own config
     assert "baseURL: process.env.SDLC_QA_WEB_URL" in config
     assert "actionTimeout: 15000, navigationTimeout: 30000 } };" in config  # r5 P46
     assert tsconfig["exclude"] == ["playwright.config.ts"]

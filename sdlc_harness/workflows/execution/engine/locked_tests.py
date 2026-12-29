@@ -37,8 +37,6 @@ from ..report import test_first_report
 from ..agent_tools import finding_edits as hoc_finding_edits, turn_selfcheck as hoc_turn_selfcheck
 from .shared import _INTERRUPT, _Stopped, _TestFirstChecked, _now
 
-_CHECK_STAGES = {"typecheck", "unit", "api_database_integration", "service_health", "browser_e2e"}
-
 
 class _LockedTests:
     """Theo dõi và kiểm các test đã khóa trong quá trình thực thi."""
@@ -211,6 +209,7 @@ class _LockedTests:
             packet = turn_packet(
                 self.ctx.plan, tasks, mode=self.ctx.mode, role=actor.id, barrels=self.barrels,
                 new_design_files=self.ctx.new_design_files, typecheck=self.commands["typecheck"],
+                browser_tests=self.commands["browser_e2e"], unit_needs_database=self.unit_needs_database,
                 unit=self.commands["unit"], events=inbox, extensions=extensions, protected_paths=self.protected_paths,
                 test_first_step={"intents": intents, "existing_tests": existing, "correction": correction},
             ) + self_check
@@ -369,16 +368,17 @@ class _LockedTests:
                 continue
             if isinstance(manifest, dict) and isinstance(manifest.get("name"), str):
                 names[manifest["name"]] = directory
+        profile = self.ctx.verification_policy.profile
+        checks = {"typecheck", "unit", "browser_e2e", *(check.check_id for check in profile.checks)}
         commands = [(argv, stage.cwd)
                     for stage in resolve_verification_stage_specs(self.ctx.verification_policy)
-                    if stage.stage_id in _CHECK_STAGES
+                    if stage.stage_id in checks
                     for argv in (stage.argv, *stage.additional_argv)]
         entries = stage_entry_files(commands, names, read_manifest=read_manifest)
         planned = {row["path"] for row in self.ctx.plan.get("tests", ())}
         suffixes = tuple(self.test_rules.get("test_suffixes", ()))
-        roots = self.test_rules.get("e2e_roots", ())
         return {path for path in existing if path in entries or path in planned or path.endswith(suffixes)
-                or is_e2e_spec(path, roots)}
+                or is_e2e_spec(path, self.test_rules)}
 
     def _review_existing_integration_checks(self, actor, root, answer, *, excluded):
         changed = {row[3:] for row in git._paths(git._status(root))}

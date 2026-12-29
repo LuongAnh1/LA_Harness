@@ -17,6 +17,10 @@ kể cả lệnh lồng qua `powershell -Command`, `cmd /c` hoặc `bash -c`.
 đường dẫn và phần mở rộng của từ đầu tiên. `npx X`, `npm exec X` và
 `node node_modules/X/...` gọi chương trình X. `npm run X` và `yarn X` gọi script X của package.
 
+Tên script như `db:*`, `seed` hay `test:e2e` chỉ là phỏng đoán. Khi run có hồ sơ
+repo, lệnh khai ở phần database, app và test trình duyệt của hồ sơ cũng bị cấm,
+dù repo đặt tên script là gì (`repo_commands`).
+
 Owner chỉ chọn tầng 3. G15 không đọc nội dung file script do agent viết rồi chạy.
 Tên chương trình lấy qua biến bị chặn với lý do `opaque command`. Việc kiểm database
 và kiểm sau khi kết thúc lượt nằm ngoài G15."""
@@ -26,6 +30,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 import re
 import shlex
+
+from ..profiles.repo_profile import RepoProfile
 
 QA_CONFIG = "docs/sdlc-local/qa/playwright.qa.config.ts"
 
@@ -59,7 +65,6 @@ _INLINE_CODE = re.compile(
 _DOTNET_NETWORK = re.compile(r"(^|\[|\b)(System\.)?Net\.(WebClient|Sockets|Http|WebRequest)|System\.Net\.")
 _SCRIPT_DB = re.compile(r"seed|migrat", re.IGNORECASE)
 _QA_SPEC = re.compile(r"tests/qa/sc-[1-9][0-9]*\.qa\.ts")
-_E2E_SPEC = re.compile(r"tests/e2e/[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*\.spec\.ts(:[0-9]+)?")
 
 _CONTAINER = {"docker", "docker-compose", "podman", "nerdctl"}
 _DB_CLIENT = {"psql", "pg_dump", "pg_dumpall", "pg_restore", "pg_ctl", "createdb", "dropdb"}
@@ -80,6 +85,8 @@ _GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--
 _BRANCH_CHANGES = {"-d", "-D", "-m", "-M", "-f", "-c", "-C", "--delete", "--move", "--force", "--copy"}
 _INSTALL_SUBCOMMANDS = {"install", "i", "ci", "add", "remove", "rm", "uninstall", "update", "up", "upgrade", "link",
                         "dlx", "create", "init"}
+_PACKAGE_MANAGERS = ("npm", "pnpm", "yarn")
+_NPM_VALUE_OPTIONS = frozenset({"-w", "--workspace", "--prefix", "-C", "--dir", "--cwd", "--filter", "-F", "--loglevel"})
 _EXTENSIONS = re.compile(r"\.(exe|cmd|bat|com|ps1|sh)$", re.IGNORECASE)
 
 
@@ -88,6 +95,7 @@ class _Context:
     e2e_config: str | None
     qa: bool
     ux: bool
+    repo: RepoProfile | None
 
 
 def names_path(command: str, paths) -> bool:
@@ -99,20 +107,21 @@ def names_path(command: str, paths) -> bool:
                for path in map(normalize, paths) if path and path != ".")
 
 
-def forbidden_command(command: str, *, e2e_config: str | None = None, qa: bool = False, ux: bool = False,
-                      forbidden_paths=()) -> str | None:
+def forbidden_command(command: str, *, repo: RepoProfile | None = None, e2e_config: str | None = None,
+                      qa: bool = False, ux: bool = False, forbidden_paths=()) -> str | None:
     """The G15 rule a Codex shell command breaks, or None.
 
-    `e2e_config` is the Harness-staged Playwright config of a turn whose services the Harness runs: browser tests
+    `repo` is the run's repo profile: the commands it declares for the database, the app and the browser tests are the
+    Harness's to run. `e2e_config` is the Harness-staged Playwright config of a turn whose services the Harness runs: browser tests
     naming only that config are allowed. A QA turn (`qa`) may run only `npx playwright test <its specs> --config
     <QA config>`. SU roles (`ux`) use the browser through MCP and may run only `playwright test` on journeys with the
-    QA config or on tests/e2e specs with the turn's e2e config (owner 2026-12-01).
+    QA config or on the repository's browser specs with the turn's e2e config (owner 2026-12-01).
     """
 
     code = _unwrap(command)
     if names_path(command, forbidden_paths) or names_path(code, forbidden_paths):
         return "acceptance isolation"
-    return _code(code, _Context(e2e_config, qa, ux), 0)
+    return _code(code, _Context(e2e_config, qa, ux, repo), 0)
 
 
 # The Codex log line ---------------------------------------------------------------------------------------------
@@ -351,6 +360,65 @@ def _command(words: list[tuple[str, bool]], ctx: _Context, depth: int) -> str | 
     return _program(_name(values[0]), values[1:], ctx, depth)
 
 
+def repo_commands(repo: RepoProfile) -> list[tuple[tuple[str, ...], str, str]]:
+    """(lệnh, thư mục chạy, luật) cho các lệnh trong hồ sơ mà chỉ Harness được chạy."""
+
+    database = repo.database
+    rows = [(database.migrate.run, database.migrate.cwd, "database change")]
+    if database.seed:
+        rows.append((database.seed, database.migrate.cwd, "database change"))
+    rows += [(item.command.run, item.command.cwd, "database change") for item in repo.checks if item.needs_database]
+    rows += [(item.run, item.cwd, "server") for item in repo.app.processes]
+    rows.append((repo.browser_tests.command.run, repo.browser_tests.command.cwd, "browser tests"))
+    return rows
+
+
+def _declared(prog: str, args: list[str], repo: RepoProfile) -> str | None:
+    """The rule of a repo command that is this program with these leading words."""
+
+    given = [re.sub(r"^\./", "", arg.replace("\\", "/")) for arg in args]
+    for run, cwd, rule in repo_commands(repo):
+        words = list(run)
+        if _name(words[0]) in ("npx", "pnpx"):
+            words = words[1:]
+        elif _name(words[0]) in _PACKAGE_MANAGERS and words[1:2] in (["exec"], ["x"]):
+            words = [word for word in words[2:] if word != "--"]
+        if not words or _name(words[0]) != prog:
+            continue
+        # `vite preview --port {web_port}` is recognised by `preview`: an agent picks other options.
+        wanted = []
+        for word in words[1:]:
+            if word.startswith("-") or "{" in word:
+                break
+            wanted.append(re.sub(r"^\./", "", word))
+        if wanted and len(given) >= len(wanted) and all(
+                word == want or word == f"{cwd}/{want}" for word, want in zip(given, wanted)):
+            return rule
+    return None
+
+
+def _declared_script(script: str, repo: RepoProfile) -> str | None:
+    """The rule of a repo command that runs this package script, whatever its name."""
+
+    def name(run) -> str:
+        return _script(list(run[1:])) if _name(run[0]) in _PACKAGE_MANAGERS else ""
+
+    # shortcut: a script name that two packages share is allowed when typecheck or unit uses it; give the scripts
+    # different names in the repository if that ever matters.
+    allowed = {name(repo.static_check.run), name(repo.unit.command.run)}
+    return next((rule for run, _, rule in repo_commands(repo) if script and name(run) == script
+                 and script not in allowed), None)
+
+
+def _script(args: list[str]) -> str:
+    """The package script that these arguments of npm, pnpm or yarn run: `run -w apps/api start` gives `start`."""
+
+    start, sub = _first_operand(args, _NPM_VALUE_OPTIONS)
+    if (sub or "").lower() in ("run", "run-script", "rum"):
+        sub = _first_operand(args[start + 1:], _NPM_VALUE_OPTIONS)[1]
+    return sub or ""
+
+
 def _first_operand(args: list[str], value_options: frozenset[str] = frozenset()) -> tuple[int, str | None]:
     i = 0
     while i < len(args) and args[i].startswith("-"):
@@ -360,6 +428,9 @@ def _first_operand(args: list[str], value_options: frozenset[str] = frozenset())
 
 def _program(prog: str, args: list[str], ctx: _Context, depth: int) -> str | None:
     lowered = [arg.lower() for arg in args]
+    # Playwright has its own rule: the turn's exact command is allowed.
+    if ctx.repo and prog != "playwright" and prog not in _PACKAGE_MANAGERS and (rule := _declared(prog, args, ctx.repo)):
+        return rule
     if ctx.ux and (prog in {"chrome", "chrome-headless-shell", "chromium", "google-chrome", "msedge", "firefox"}
                    or (prog == "vitest" and any(arg.startswith("--browser") for arg in lowered))):
         return "browser tests"
@@ -389,7 +460,7 @@ def _program(prog: str, args: list[str], ctx: _Context, depth: int) -> str | Non
         if i < len(args) and re.search(r".@", args[i]):
             return "package install"  # `npx name@version` asks the registry for that version
         return _program(_name(args[i]), args[i + 1:], ctx, depth) if i < len(args) else None
-    if prog in ("npm", "pnpm", "yarn"):
+    if prog in _PACKAGE_MANAGERS:
         return _package_manager(prog, args, lowered, ctx, depth)
     if prog in ("node", "bun", "deno") or re.fullmatch(r"python[0-9.]*|py", prog):
         return _interpreter(prog, args, lowered, ctx, depth)
@@ -432,18 +503,19 @@ def _package_manager(prog, args, lowered, ctx, depth):
     if ctx.ux and any(arg.startswith("--browser") or re.search(r"(^|[:_-])(e2e|playwright|browser)($|[:_-])", arg)
                       for arg in lowered):
         return "browser tests"
+    start, _ = _first_operand(args, _NPM_VALUE_OPTIONS)
+    args, lowered = args[start:], lowered[start:]
     sub, rest = (lowered[0], args[1:]) if args else ("", [])
     if sub in _INSTALL_SUBCOMMANDS:
         return "package install"
     if sub in ("exec", "x"):
         rest = rest[1:] if rest[:1] == ["--"] else rest
         return _program("npx", rest, ctx, depth)
-    if sub in ("run", "run-script", "rum"):
-        script = rest[0] if rest else ""
-    elif prog != "npm" or sub in ("start", "test", "restart", "stop"):
-        script = args[0] if args else ""  # `yarn dev`, `pnpm seed`, `npm start`
-    else:
+    if prog == "npm" and sub not in ("run", "run-script", "rum", "start", "test", "restart", "stop"):
         return None
+    script = _script(args)  # also `yarn dev`, `pnpm seed`, `npm start`
+    if ctx.repo and (rule := _declared_script(script, ctx.repo)):
+        return rule
     if re.fullmatch(r"dev|start|preview|serve", script, re.IGNORECASE):
         return "server"
     if re.fullmatch(r"db:(?!generate$)\S*|seed|test:e2e|e2e|verify\S*", script, re.IGNORECASE):
@@ -495,13 +567,19 @@ def _playwright(args: list[str], ctx: _Context) -> str | None:
     if ctx.ux:
         # SU: ux reruns the journeys and browser specs its UI change touches (owner 2026-12-01), nothing else
         ok = _run_ok(args[1:], QA_CONFIG, _QA_SPEC) or bool(
-            ctx.e2e_config and _run_ok(args[1:], ctx.e2e_config, _E2E_SPEC))
+            ctx.repo and ctx.e2e_config and _run_ok(args[1:], ctx.e2e_config, _spec_pattern(ctx.repo)))
         return None if ok else "browser tests"
     if ctx.qa:
         return None if ctx.e2e_config == QA_CONFIG and _run_ok(args[1:], QA_CONFIG, _QA_SPEC) else "browser tests"
     if ctx.e2e_config and _uses_only_config(" ".join(args), ctx.e2e_config):
         return None
     return "browser tests"
+
+
+def _spec_pattern(repo: RepoProfile) -> re.Pattern[str]:
+    suffixes = "|".join(map(re.escape, repo.browser_tests.suffixes))
+    return re.compile(re.escape(repo.browser_tests.folder)
+                      + rf"/[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*({suffixes})(:[0-9]+)?")
 
 
 def _run_ok(args: list[str], wanted: str, spec_pattern: re.Pattern[str]) -> bool:

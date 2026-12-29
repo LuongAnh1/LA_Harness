@@ -315,7 +315,7 @@ class RouteInventoryTests(unittest.TestCase):
                 "<Route path='/items'><Items/></Route>\n<UserOnlyRoute exact path='/editor' userIsLogged={x}>\n<Route path='*'/>\n",
                 encoding="utf-8",
             )
-            routes = dt.route_inventory(root, {"api": ["api"], "web": ["web"]})
+            routes = dt.route_inventory(root, {"api": ["api"], "web": ["web"]}, (".test.ts", ".test.tsx"))
         self.assertEqual(routes, ["GET /api/items", "POST /api/items/:id", "web /items", "web /editor"])
 
 

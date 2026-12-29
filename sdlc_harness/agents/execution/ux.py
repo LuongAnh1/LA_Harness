@@ -28,7 +28,6 @@ _UX_ID = re.compile(r"UX-[1-9][0-9]*")
 _VERDICTS = {"fixed": ("resolved", "not_resolved", "regressed"),
              "rejected": ("rejection_accepted", "rejection_refused")}
 _DESIGN_LIMIT = "Never redesign a page, introduce a new theme or change the app's overall visual style."
-E2E_DIR = "tests/e2e/"
 
 
 def _frame(title, columns):
@@ -121,7 +120,7 @@ def _finding_lines(findings):
 
 
 def fix_packet(view_md, *, ax, findings, web_package, ac_web, web_url, checks, guidance, journeys, browser_specs,
-               acceptance=False) -> str:
+               e2e_folder, acceptance=False) -> str:
     draft = answer_draft("ux")
     return "\n".join([
         "# Fix UX findings", "",
@@ -137,11 +136,11 @@ def fix_packet(view_md, *, ax, findings, web_package, ac_web, web_url, checks, g
         _test_data(acceptance),
         "Never change the texts and controls named by the AC web texts below.",
         # owner 2026-12-01: the agent that changes the UI also adapts the tests that pin its details (r4 SU epochs 4-5)
-        *(["The repository browser specs in tests/e2e are the only browser tests in your write scope. Before you answer, "
+        *([f"The repository browser specs in {e2e_folder} are the only browser tests in your write scope. Before you answer, "
            f"run those that cover the pages you changed: `{browser_specs}`. The Harness runs them all and the "
            "independent acceptance checks after your turn. List changed files in the fixed row."]
           if acceptance else [
-        "The QA journeys (tests/qa/sc-<n>.qa.ts) and the repository's browser specs (tests/e2e) check this UI. When "
+        f"The QA journeys (tests/qa/sc-<n>.qa.ts) and the repository's browser specs ({e2e_folder}) check this UI. When "
         "your change moves a detail they assert that the AC does not require (exact text, role, selector, one of "
         "several outcomes the AC allows), update that assertion. Keep every AC assertion and never weaken one.",
         "In a journey, change only web steps: keep every qaStep with its AC refs, layer and title, in the same order. "
@@ -318,14 +317,14 @@ def parse_ux_fixes(answer, *, ax_ids, ux_ids):
     return rows
 
 
-def ux_test(file) -> bool:
+def ux_test(file, e2e_folder) -> bool:
     """A journey or browser spec the ux agent adapts to its own UI change (owner 2026-12-01)."""
 
     path = _repo_path(file) or ""
-    return bool(JOURNEY.fullmatch(path)) or path.startswith(E2E_DIR)
+    return bool(JOURNEY.fullmatch(path)) or path.startswith(e2e_folder + "/")
 
 
-def check_ux_files(changed, rows, *, web_package, acceptance=False):
+def check_ux_files(changed, rows, *, web_package, e2e_folder, acceptance=False):
     changed = set(changed)
     listed = {file for row in rows for file in row["files"]}
     fixed = {file for row in rows if row["status"] == "fixed" for file in row["files"]}
@@ -334,11 +333,11 @@ def check_ux_files(changed, rows, *, web_package, acceptance=False):
         normalized = (_repo_path(file) or "").casefold()
         if normalized.startswith("tests/qa/") and acceptance:
             issues.append({"code": "UX1", "file": file, "detail": "The acceptance lane owns journey verification"})
-        elif normalized.startswith("tests/qa/") and not ux_test(file):
+        elif normalized.startswith("tests/qa/") and not ux_test(file, e2e_folder):
             issues.append({"code": "UX1", "file": file, "detail": "Only tests/qa/sc-<n>.qa.ts journeys may change"})
-        elif not (in_web_package(file, web_package) or ux_test(file)):
+        elif not (in_web_package(file, web_package) or ux_test(file, e2e_folder)):
             issues.append({"code": "UX1", "file": file,
-                           "detail": f"File is outside the web package {web_package}, the journeys and tests/e2e"})
+                           "detail": f"File is outside the web package {web_package}, the journeys and {e2e_folder}"})
         if file not in fixed:
             issues.append({"code": "UX3", "file": file, "detail": "No fixed row lists this changed file"})
     issues += [{"code": "UX3", "file": file, "detail": "Listed in UX fixes but did not change"}

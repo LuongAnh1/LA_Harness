@@ -24,7 +24,6 @@ from ..engine import merge_queue as git
 from ....agents.execution.turn import locked_test_lines
 from ....agents.execution.qa import QA_CONFIG, QA_LOCAL, spec_for
 from ....agents.execution.ux import (
-    E2E_DIR,
     check_ux_files,
     fix_packet,
     left_open_lines,
@@ -178,7 +177,7 @@ class _UxStage:
             facts["acceptance"] = True
         self._ux_check(facts)
         role = "reviewer-ux"
-        with staged_qa_files(self.h, tool_only=True), self.ctx.ux_session(self.h) as session:
+        with staged_qa_files(self.h), self.ctx.ux_session(self.h) as session:
             packet = review_packet(view, web_url=session["web_url"], ax=dossier["ax"],
                                               guidance=session["guidance"], acceptance=self._uses_sa,
                                               changes=f"git diff {self.record['approval_commit']} HEAD -- {web_package or '.'}"
@@ -259,20 +258,21 @@ class _UxStage:
         locks = self._test_first_locks()
         if answer is None:
             ids = {"ax_ids": [row["id"] for row in ax], "ux_ids": [row["id"] for row in findings]}
-            facts = {**ids, "web_package": web_package}
+            tests = self.ctx.verification_policy.profile.browser_tests
+            facts = {**ids, "web_package": web_package, "e2e_folder": tests.folder}
             if self._uses_sa:
                 facts["acceptance"] = True
             if round_base != head:
                 facts["round_base"] = round_base
             self._ux_check(facts)
             # the whole QA fixture and config: ux runs the journeys it adapts (owner 2026-12-01)
-            with staged_qa_files(self.h, **({"tool_only": True} if self._uses_sa else {})), self.ctx.ux_session(self.h) as session:
+            with staged_qa_files(self.h, None if self._uses_sa else tests), self.ctx.ux_session(self.h) as session:
                 packet = fix_packet(
                     view, ax=ax, findings=findings, web_package=web_package, ac_web=ac_web, web_url=session["web_url"],
                     checks=[shell_join(self.commands[stage]) for stage in ("typecheck", "unit")],
                     guidance=session["guidance"],
                     journeys=e2e_command(QA_CONFIG),
-                    browser_specs=e2e_command(),
+                    browser_specs=e2e_command(), e2e_folder=tests.folder,
                     acceptance=self._uses_sa,
                 )
                 if locks:
@@ -296,7 +296,8 @@ class _UxStage:
             raise _Stopped(f"The UX agent moved H during {turn}")
         files = sorted(row[3:] for row in git._paths(git._status(self.h)))
         changes = hoc_ux.working_changes(self.h, round_base) if round_base != head else files
-        issues = check_ux_files(changes, answer["rows"], web_package=web_package, acceptance=self._uses_sa)
+        issues = check_ux_files(changes, answer["rows"], web_package=web_package, acceptance=self._uses_sa,
+                                e2e_folder=self.ctx.verification_policy.profile.browser_tests.folder)
         if issues:
             return self._ux_event("UxTurnChecked", step=turn, status="rejected", issues=issues)
         disputes, causes = self._review_test_disputes(
@@ -321,13 +322,14 @@ class _UxStage:
             return self._ux_after_lane(step, before, packets_by_sc, view, ax, findings, ac_web, web_package, feedback)
         head = base = before["head"]
         attempt = 0
+        browser_specs = self.ctx.verification_policy.profile.browser_tests.folder + "/"
         unsatisfied = set()  # QA groups whose last SU review was not satisfied: reviewed again whatever changed
         while True:
             turn = step if attempt == 0 else f"{step}-repair-{attempt}"
             start = head
             commit = self._ux_fix(turn, head, base, view, ax, findings, ac_web, web_package, feedback)
             head = commit["head"]
-            same_app = all(file.startswith(E2E_DIR) for file in git._changed(self.h, start, head))
+            same_app = all(file.startswith(browser_specs) for file in git._changed(self.h, start, head))
             if attempt and after["status"] == "passed" and same_app:
                 observed, after = self._ux_evidence_kept(turn + "-after", after, head, tag="after")
             else:
@@ -342,7 +344,7 @@ class _UxStage:
                 pending = sorted(unsatisfied | {index for index, group in enumerate(groups)
                                                 if any(spec_for(sc) in changed for sc in group)})
                 if pending:
-                    with staged_qa_files(self.h, tool_only=True):
+                    with staged_qa_files(self.h):
                         reviews = self._run_jobs(
                             [(self._qa_review, (f"{turn}-qa-review", groups[index], qa, after, index + 1))
                              for index in pending],
@@ -428,7 +430,7 @@ class _UxStage:
         packet = recheck_packet(pairs, fixes=fixes, findings=findings, ax_before=ax_before, ax_after=ax_after,
                                            diff_stat=stat, round_number=number, head=head, test_diffs=diffs,
                                            next_ux_number=next_ux_number, acceptance=self._uses_sa)
-        with staged_qa_files(self.h, tool_only=True):
+        with staged_qa_files(self.h):
             reply, (verdicts, new, tests) = self._formatted(
                 self.actors["integration"], "reviewer-ux", self.h, "ux_recheck", packet,
                 lambda text: parse_ux_recheck(text, findings=findings, rows=fixes, pages=pages,

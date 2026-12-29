@@ -55,6 +55,8 @@ class RepoFacts:
     reliance_candidates: tuple[dict[str, object], ...] = field(default_factory=tuple)
     tests: tuple[dict[str, object], ...] = field(default_factory=tuple)
     test_suffixes: tuple[str, ...] = ()
+    unit_suffixes: tuple[str, ...] = ()
+    e2e_suffixes: tuple[str, ...] = ()
     check_roots: tuple[str, ...] = ()
     # Directories whose files change together (a database schema and its migrations): the writers of their files with
     # one of `schema_suffixes` (any suffix when empty) share one task.
@@ -85,6 +87,8 @@ class RepoFacts:
             reliance_candidates=tuple(dict(item) for item in data.get("reliance_candidates") or ()),
             tests=tuple(dict(item) for item in data.get("tests") or ()),
             test_suffixes=tuple(str(item) for item in data.get("test_suffixes") or ()),
+            unit_suffixes=tuple(str(item) for item in data.get("unit_suffixes") or ()),
+            e2e_suffixes=tuple(str(item) for item in data.get("e2e_suffixes") or ()),
             check_roots=tuple(str(item) for item in data.get("check_roots") or ()),
             schema_roots=tuple(str(item) for item in data.get("schema_roots") or ()),
             schema_suffixes=tuple(str(item) for item in data.get("schema_suffixes") or ()),
@@ -105,6 +109,8 @@ class RepoFacts:
             "reliance_candidates": list(self.reliance_candidates),
             "tests": list(self.tests),
             "test_suffixes": list(self.test_suffixes),
+            "unit_suffixes": list(self.unit_suffixes),
+            "e2e_suffixes": list(self.e2e_suffixes),
             "check_roots": list(self.check_roots),
             "schema_roots": list(self.schema_roots),
             "schema_suffixes": list(self.schema_suffixes),
@@ -138,6 +144,8 @@ def build_repo_facts(
     gate_stage_ids: Sequence[str] = GATE_STAGE_IDS,
     check_component_ids: Sequence[str] = CHECK_COMPONENT_IDS,
     test_suffixes: Sequence[str] = (),
+    unit_suffixes: Sequence[str] = (),
+    e2e_suffixes: Sequence[str] = (),
     schema_roots: Sequence[str] = (),
     schema_suffixes: Sequence[str] = (),
 ) -> RepoFacts:
@@ -185,9 +193,11 @@ def build_repo_facts(
         editable_roots=editable,
         protected_paths=tuple(protected_paths),
         gate_stage_ids=tuple(gate_stage_ids),
-        reliance_candidates=tuple(reliance_candidates(root, files_by_unit, dirs)),
+        reliance_candidates=tuple(reliance_candidates(root, files_by_unit, dirs, tuple(test_suffixes))),
         tests=tuple(existing_tests(root, files_by_unit, dirs, check_roots, entries, tuple(test_suffixes))),
         test_suffixes=tuple(test_suffixes),
+        unit_suffixes=tuple(unit_suffixes),
+        e2e_suffixes=tuple(e2e_suffixes),
         check_roots=tuple(check_roots),
         schema_roots=tuple(clean_path(item).rstrip("/") for item in schema_roots),
         schema_suffixes=tuple(schema_suffixes),
@@ -200,7 +210,6 @@ def repo_facts_for_profile(
     """`build_repo_facts` fed from the run's repo profile."""
 
     from ..verification.policy import VerificationStagePolicy
-    from ..profiles.registry import get_language_profile
     from ..verification.registry import resolve_verification_preparation_specs, resolve_verification_stage_specs
 
     project = profile.project
@@ -219,7 +228,9 @@ def repo_facts_for_profile(
         stage_argvs=argvs,
         generate_triggers=[item.trigger_path for item in preparations if item.preparation_id == GENERATED_SOURCE_PREPARATION],
         gate_stage_ids=tuple(stage_id for stage_id in GATE_STAGE_IDS if stage_id in {stage.stage_id for stage in stages}),
-        test_suffixes=get_language_profile(project.language_profile_id).test_suffixes,
+        test_suffixes=profile.test_suffixes,
+        unit_suffixes=profile.unit.suffixes,
+        e2e_suffixes=profile.browser_tests.suffixes,
         schema_roots=(profile.database.schema_root,),
         schema_suffixes=profile.database.schema_suffixes,
     )
@@ -298,7 +309,7 @@ def stage_entry_files(
     return found
 
 
-def _source_files(root: Path, dirs: Sequence[str]) -> list[str]:
+def _source_files(root: Path, dirs: Sequence[str], test_suffixes: tuple[str, ...]) -> list[str]:
     files: set[str] = set()
     for directory in dirs:
         if not directory:
@@ -309,13 +320,14 @@ def _source_files(root: Path, dirs: Sequence[str]) -> list[str]:
         for path in base.rglob("*"):
             relative = path.relative_to(root).as_posix()
             parts = set(relative.split("/"))
-            if path.suffix in _SOURCE_SUFFIXES and path.is_file() and not parts & _SKIPPED_PARTS and ".test." not in path.name:
+            if (path.suffix in _SOURCE_SUFFIXES and path.is_file() and not parts & _SKIPPED_PARTS
+                    and not path.name.endswith(test_suffixes)):
                 files.add(relative)
     return sorted(files)
 
 
 def reliance_candidates(
-    root: Path, files_by_unit: Mapping[str, Sequence[str]], dirs: Sequence[str]
+    root: Path, files_by_unit: Mapping[str, Sequence[str]], dirs: Sequence[str], test_suffixes: tuple[str, ...],
 ) -> list[dict[str, object]]:
     """`u -> v` when u's code is mounted in front of middleware that lives in a file of unit v.
 
@@ -324,7 +336,7 @@ def reliance_candidates(
     Evidence only: the Planner keeps or drops each candidate.
     """
 
-    sources = _source_files(root, dirs)
+    sources = _source_files(root, dirs, test_suffixes)
     packages = _workspace_packages(root)
     importers: dict[str, set[str]] = {}
     for source in sources:

@@ -24,6 +24,7 @@ from sdlc_harness.workflows.execution.qa.copies import _port_free
 from tests._support import REPO_ROOT
 
 RUN = "run_20261227_000000_abcdef12"
+DATABASE = get_repo_profile("typescript_fullstack_v1").database
 _SERVE = "require('http').createServer((q, r) => r.end(process.env.DATABASE_URL || 'web')).listen(%s, '127.0.0.1')"
 
 
@@ -46,11 +47,13 @@ def rig(tmp_path, monkeypatch):
         ])
     policy = VerificationStagePolicy(RepoProfile.from_dict(source))
     commands, broken = [], set()
+    names = {"postgres": "up", "--remove-orphans": "down"}  # the last word of the Harness's two compose commands
 
     def command(_root, argv, env, **_):
-        commands.append((argv[-1], env.get("COMPOSE_PROJECT_NAME")))
-        if argv[-1] in broken:
-            raise ValueError(f"{argv[-1]} broke")
+        name = names.get(argv[-1], argv[-1])
+        commands.append((name, env.get("COMPOSE_PROJECT_NAME")))
+        if name in broken:
+            raise ValueError(f"{name} broke")
 
     monkeypatch.setattr(preview, "_must_run", command)
     monkeypatch.setattr(preview, "verification_policy_for_state", lambda _state, run_id: policy)
@@ -76,21 +79,21 @@ def test_the_web_runs_on_its_own_database_until_the_owner_stops_it(rig):
         assert worker.is_alive() and time.monotonic() < deadline
         time.sleep(0.05)
     status = _preview(rig.run)
-    own = run_scoped_env(status["scope"])
-    assert own["COMPOSE_PROJECT_NAME"] != run_scoped_env(RUN)["COMPOSE_PROJECT_NAME"]
+    own = run_scoped_env(status["scope"], DATABASE)
+    assert own["COMPOSE_PROJECT_NAME"] != run_scoped_env(RUN, DATABASE)["COMPOSE_PROJECT_NAME"]
     assert urlopen(status["api_url"]).read().decode() == own["DATABASE_URL"]
     assert urlopen(status["web_url"]).read() == b"web" and status["commit"] == "0123456789"
     request_stop(rig)
     worker.join(timeout=30)
     assert result == {"ok": True, "run_id": RUN, "status": "requirement_paused"}
-    assert [name for name, _ in rig.commands] == ["info", "db:up", "db:migrate", "db:seed", "db:seed", "db:down"]
+    assert [name for name, _ in rig.commands] == ["info", "up", "db:migrate", "db:seed", "db:seed", "down"]
     assert {project for _, project in rig.commands[1:]} == {own["COMPOSE_PROJECT_NAME"]}
     assert _port_free(int(status["web_url"].rsplit(":", 1)[1])) and not (rig.run / "preview/web").exists()
     assert _preview(rig.run) is None and not (rig.run / "preview/status.json").exists()
 
 
 def test_a_failure_is_shown_and_a_database_left_behind_is_removed_first_next_time(rig):
-    rig.broken.update({"db:migrate", "db:down"})
+    rig.broken.update({"db:migrate", "down"})
     with pytest.raises(HarnessError, match="db:migrate broke"):
         rig.serve()
     left = _preview(rig.run)
@@ -100,8 +103,8 @@ def test_a_failure_is_shown_and_a_database_left_behind_is_removed_first_next_tim
     rig.broken.add("db:seed")
     with pytest.raises(HarnessError):
         rig.serve()
-    assert [name for name, _ in rig.commands] == ["info", "db:down", "db:up", "db:migrate", "db:seed", "db:down"]
-    assert {project for _, project in rig.commands[1:]} == {run_scoped_env(left["scope"])["COMPOSE_PROJECT_NAME"]}
+    assert [name for name, _ in rig.commands] == ["info", "down", "up", "db:migrate", "db:seed", "down"]
+    assert {project for _, project in rig.commands[1:]} == {run_scoped_env(left["scope"], DATABASE)["COMPOSE_PROJECT_NAME"]}
     assert "scope" not in _preview(rig.run)
 
 

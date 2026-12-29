@@ -73,13 +73,14 @@
       "npm", "run", "test:unit", "--",
       "--reporter=default", "--reporter=json", "--outputFile.json={report}", "{file}"
     ],
-    "adapter": "vitest"
+    "adapter": "vitest",
+    "suffixes": [".test.ts", ".test.tsx"]
   },
   "database": {
-    "up": {"run": ["npm", "run", "db:up"], "timeout": 300},
+    "image": "postgres:17.11-alpine3.24",
+    "env": {"DATABASE_URL": "{database_url}"},
     "migrate": {"run": ["npm", "run", "db:migrate"], "timeout": 300},
     "seed": ["npm", "run", "db:seed"],
-    "down": {"run": ["npm", "run", "db:down"], "timeout": 180},
     "schema_root": "packages/db/prisma",
     "schema_suffixes": [".prisma", ".sql"],
     "sample_accounts": {"table": "User", "fields": ["username", "email"]}
@@ -123,6 +124,10 @@
   },
   "browser_tests": {
     "run": ["npm", "run", "test:e2e"],
-    "timeout": 300
+    "timeout": 300,
+    "folder": "tests/e2e",
+    "config": "playwright.config.ts",
+    "suffixes": [".spec.ts", ".spec.tsx"],
+    "ports": {"api_port": 3001, "web_port": 4173}
   }
 }

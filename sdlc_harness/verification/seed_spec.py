@@ -6,8 +6,9 @@ cùng cách chọn spec và cấp môi trường như lượt kiểm tự độn
     `run` kiểm đường dẫn → `seed_spec_environment` mở dịch vụ cho case
         → `spec_filter` chọn file → `child_env` cấp biến môi trường → đọc báo cáo
 
-Chỉ chấp nhận file đúng mẫu trong `tests/e2e/`. Context manager trả lại môi
-trường đã mượn kể cả khi Playwright gặp lỗi."""
+Chỉ chấp nhận file đúng mẫu trong thư mục test trình duyệt của repo. Thư mục,
+đuôi file và tên biến địa chỉ database lấy từ biến `SDLC_SEED_REPO` mà phiên của
+Harness đặt. Context manager trả lại môi trường đã mượn kể cả khi Playwright gặp lỗi."""
 from contextlib import contextmanager
 import json
 import os
@@ -19,6 +20,8 @@ import subprocess
 import sys
 import tempfile
 from urllib.request import Request, urlopen
+
+REPO = "SDLC_SEED_REPO"  # {"folder": "tests/e2e", "suffix": ".seed.spec.ts", "database_env": {"DATABASE_URL": "{database_url}"}}
 
 
 @contextmanager
@@ -44,8 +47,9 @@ def spec_filter(path):
 def child_env(source, case):
     keys = {"path", "pathext", "systemroot", "windir", "comspec", "home", "userprofile", "appdata",
             "localappdata", "temp", "tmp", "tmpdir", "lang", "playwright_browsers_path", "ci"}
+    url = case["SEED_CASE_DATABASE_URL"]
     env = {**{k: v for k, v in source.items() if k.lower() in keys}, **case,
-           "DATABASE_URL": case["SEED_CASE_DATABASE_URL"]}
+           **{k: v.replace("{database_url}", url) for k, v in json.loads(source[REPO])["database_env"].items()}}
     npm = shutil.which("npm")
     if npm:
         launcher = Path(npm).resolve()
@@ -56,10 +60,10 @@ def child_env(source, case):
 
 
 def run(root, filename):
-    file = root / filename
-    if (not filename.startswith("tests/e2e/") or "\\" in filename or ":" in filename or
-            not filename.endswith(".seed.spec.ts") or file.resolve() != file or not file.is_file()):
-        raise ValueError("Expected a repo-relative tests/e2e/*.seed.spec.ts file")
+    file, repo = root / filename, json.loads(os.environ[REPO])
+    if (not filename.startswith(repo["folder"] + "/") or "\\" in filename or ":" in filename or
+            not filename.endswith(repo["suffix"]) or file.resolve() != file or not file.is_file()):
+        raise ValueError(f"Expected a repo-relative {repo['folder']}/*{repo['suffix']} file")
     node = shutil.which("node")
     cli = root / "node_modules/@playwright/test/cli.js"
     if not node or not cli.is_file():
@@ -104,5 +108,5 @@ def run(root, filename):
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:
-        sys.exit("Usage: python docs/sdlc-local/run_finding.py tests/e2e/name.seed.spec.ts")
+        sys.exit("Usage: python docs/sdlc-local/run_finding.py <seed spec file>")
     sys.exit(run(Path.cwd().resolve(), sys.argv[1]))

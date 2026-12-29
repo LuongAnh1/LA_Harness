@@ -86,6 +86,7 @@ def run_markdown_design(
     requirement_markdown: str,
     requirement_trace: dict[str, object],
     component_roots: dict[str, list[str]],
+    test_suffixes: tuple[str, ...],
     step_review: dict[str, object],
     acceptance_enabled: bool = False,
     phase_worker_config: dict[str, str] | None = None,
@@ -96,7 +97,7 @@ def run_markdown_design(
     flow = _DesignFlow(
         settings=settings, store=store, run_id=run_id,
         requirement_markdown=requirement_markdown, requirement_trace=requirement_trace,
-        component_roots=component_roots, step_review=step_review, acceptance_enabled=acceptance_enabled,
+        component_roots=component_roots, test_suffixes=test_suffixes, step_review=step_review, acceptance_enabled=acceptance_enabled,
         phase_worker_config=phase_worker_config, reviews=reviews,
     )
     write_phase_manifest(store, settings, run_id, "design", models=phase_worker_config or {},
@@ -114,6 +115,7 @@ class _DesignFlow:
         requirement_markdown: str,
         requirement_trace: dict[str, object],
         component_roots: dict[str, list[str]],
+        test_suffixes: tuple[str, ...],
         step_review: dict[str, object],
         acceptance_enabled: bool,
         phase_worker_config: dict[str, str] | None = None,
@@ -127,7 +129,7 @@ class _DesignFlow:
         self.requirement_markdown = requirement_markdown
         self.trace = requirement_trace
         self.scenarios = dt.scenarios(requirement_trace)
-        self.component_roots = component_roots
+        self.component_roots, self.test_suffixes = component_roots, test_suffixes
         self.acceptance_enabled = acceptance_enabled
         self.record_path = store.artifact_path(run_id, FLOW_RECORD)
         self.record = self._read_record()
@@ -141,7 +143,8 @@ class _DesignFlow:
         req_ref = self.designer.stage("design-requirements", ".md", self.requirement_markdown)
         design_ref = self.designer.local_ref(DESIGN_NAME)
         if "routes" not in self.record:
-            self.record["routes"] = dt.route_inventory(self.designer.worktree(), self.component_roots)
+            self.record["routes"] = dt.route_inventory(
+                self.designer.worktree(), self.component_roots, self.test_suffixes)
             self._write_record()
         self.repo_exists = self.designer.repo_file_checker()
 

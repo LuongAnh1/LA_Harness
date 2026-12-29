@@ -559,7 +559,7 @@ def round_issues(scope: dict[str, object], files: dict[str, str], *, allow_downg
 _WEB_ROUTE = re.compile(r"<[A-Z]\w*Route\b[^>]*?\bpath\s*=\s*(?:\{\s*)?['\"]([^'\"]+)['\"]|<Route\b[^>]*?\bpath\s*=\s*(?:\{\s*)?['\"]([^'\"]+)['\"]")
 
 
-def route_inventory(root: Path, component_roots: dict[str, list[str]]) -> list[str]:
+def route_inventory(root: Path, component_roots: dict[str, list[str]], test_suffixes: tuple[str, ...]) -> list[str]:
     """Existing routes of the repository: `METHOD /path` for every literal API route the profile's `api` component
     registers (mount prefixes included, as repo discovery reads them) and `web /path` for every `<Route path=...>` of the
     `web` component. Every route must appear in the Design, as a unit or an unchanged surface."""
@@ -571,7 +571,8 @@ def route_inventory(root: Path, component_roots: dict[str, list[str]]) -> list[s
         for relative in component_roots.get(component, []):
             base = (root / relative).resolve()
             for path in sorted(base.rglob("*")):
-                if path.is_file() and path.suffix in suffixes and "node_modules" not in path.parts and ".test." not in path.name:
+                if (path.is_file() and path.suffix in suffixes and "node_modules" not in path.parts
+                        and not path.name.endswith(test_suffixes)):
                     found[path.resolve().relative_to(root.resolve()).as_posix()] = path.read_text(encoding="utf-8", errors="replace")
         return found
 

@@ -40,11 +40,11 @@ def seed_test_session(root, *, store, run_id, verification_policy):
                 baseline = Baseline(source, store, run_id, verification_policy, database_running=True)
             with baseline.application(artifact_prefix="hoc_seed") as (api, database, env):
                 if portable:
-                    with database_role(baseline.root, database, seed=True) as url:
+                    with database_role(baseline.tools, database, seed=True) as url:
                         yield {"apiUrl": api, "databaseUrl": url}
                 else:
-                    with control_server(baseline.root / baseline.stages["migrate_and_seed"].cwd,
-                                        database, env=env, argv=baseline.seed) as control:
+                    with control_server(baseline.root, database, env=env, argv=baseline.seed,
+                                        database=baseline.database_profile) as control:
                         yield {"apiUrl": api, "controlUrl": control["SDLC_QA_CONTROL_URL"],
                                "token": control["SDLC_QA_CONTROL_TOKEN"]}
 
@@ -53,8 +53,11 @@ def seed_test_session(root, *, store, run_id, verification_policy):
             raise ValueError("Unexpected seed spec launcher path")
         launcher.parent.mkdir(parents=True, exist_ok=True)
         launcher.write_bytes(Path(seed_spec.__file__).read_bytes())
+        profile = verification_policy.profile
+        repo = {"folder": profile.browser_tests.folder, "suffix": profile.browser_tests.seed_suffix,
+                "database_env": dict(profile.database.env)}
         with _case_server(open_case, lambda: open_case(portable=True)) as env:
-            yield env
+            yield {**env, seed_spec.REPO: json.dumps(repo)}
 
 
 @contextmanager

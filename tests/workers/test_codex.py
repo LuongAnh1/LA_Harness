@@ -18,13 +18,15 @@ import pytest
 from sdlc_harness.core.config import load_settings
 from sdlc_harness.core.errors import HarnessError
 from sdlc_harness.events import event_scope
+from sdlc_harness.profiles import RepoProfile, get_repo_profile
 from sdlc_harness.workers import codex
 from sdlc_harness.workers.phase import CodexPhaseWorker
 from sdlc_harness.workspaces.manager import RunWorkspaceManager
 
-from tests._support import REPO_ROOT
+from tests._support import REPO_ROOT, pin_profile
 
 RUN = "run_20261128_090000_00000001"
+CONDUIT = get_repo_profile("typescript_fullstack_v1")
 THREAD = "019abc00-1234-7654-9876-0123456789ab"
 
 
@@ -34,9 +36,11 @@ def worker(tmp_path, monkeypatch):
     root = tmp_path / "work tree"
     root.mkdir()
     monkeypatch.setattr(codex, "_find_codex", lambda: "fake-codex")
-    return codex.CodexWorker(
+    transport = codex.CodexWorker(
         settings, run_id=RUN, model="work-model", effort="max", reviewer_model="review-model", reviewer_effort="high",
-    ), root
+    )
+    pin_profile(transport.store, RUN)
+    return transport, root
 
 
 def session(worker, role="agent-1"):
@@ -102,6 +106,7 @@ def test_phase_worker_checks_delivered_files_and_file_changes(tmp_path, case):
     settings = load_settings(root=tmp_path, runtime_root=tmp_path / "runtime")
     root = tmp_path / "worktree"
     adapter = CodexPhaseWorker(settings, run_id=RUN, model="doing", effort="max")
+    pin_profile(adapter.store, RUN)
     with phase_worktree(root):
         output = adapter.reserve("check", ".md")
         editable = adapter.local_ref("draft.md")
@@ -147,6 +152,7 @@ def test_phase_worker_checks_delivered_files_and_file_changes(tmp_path, case):
 def test_phase_turn_holds_workspace_lock_only_for_exclusive_calls(tmp_path, exclusive):
     settings = load_settings(root=tmp_path, runtime_root=tmp_path / "runtime")
     worker = CodexPhaseWorker(settings, run_id=RUN, model="pinned", effort="high")
+    pin_profile(worker.store, RUN)
     output = "docs/sdlc-local/review.md"
     root = tmp_path / "worktree"
     (root / output).parent.mkdir(parents=True)
@@ -847,8 +853,51 @@ def test_g15_blocks_other_browser_launches_in_su(command):
 ])
 def test_g15_lets_ux_rerun_the_journeys_and_browser_specs_it_adapts(command):
     # owner 2026-12-01: ux adapts the web parts of journeys and tests/e2e specs and must run them itself
-    assert codex.forbidden_command(command, e2e_config=CONFIG, ux=True) is None
-    assert codex.forbidden_command(command, ux=True) == (None if "tests/qa/" in command else "browser tests")
+    assert codex.forbidden_command(command, repo=CONDUIT, e2e_config=CONFIG, ux=True) is None
+    assert codex.forbidden_command(command, repo=CONDUIT, ux=True) == (None if "tests/qa/" in command else "browser tests")
+
+
+def renamed_repo():
+    """A repo whose scripts, folders and test names say nothing about what they do."""
+
+    source = CONDUIT.to_dict()
+    source["components"][-1]["editable_roots"] = ["checks/browser"]
+    source["database"].update(migrate={"run": ["npm", "run", "tables"], "timeout": 60}, seed=["npx", "tsx", "tools/fill.ts"])
+    source["checks"] = [{"id": "contract", "run": ["npm", "run", "contract"], "timeout": 60, "needs": ["database"]},
+                        {"id": "lint", "run": ["npm", "run", "lint"], "timeout": 60}]
+    source["app"]["processes"] = [
+        {"name": "all", "run": ["node", "out/main.js", "--port", "{api_port}"], "cwd": "server", "ready": "{api_url}"}]
+    source["browser_tests"].update(run=["npm", "run", "click"], folder="checks/browser", suffixes=[".pw.ts"])
+    return RepoProfile.from_dict(source)
+
+
+@pytest.mark.parametrize(("command", "rule"), [
+    ("npm run tables", "database change"),
+    ("npm run --silent tables", "database change"),
+    ("npx tsx tools/fill.ts", "database change"),
+    ("npx tsx ./tools/fill.ts --force", "database change"),
+    ("npm run contract", "database change"),
+    ("npm run click -- --headed", "browser tests"),
+    ("npx playwright test", "browser tests"),
+    ("node out/main.js", "server"),
+    ("node server/out/main.js --port 1", "server"),
+    ("npm -w server run db:seed", "database change"),  # the names that say it stay forbidden in every repo
+    ("npm run lint", None),
+    ("npm run typecheck", None),
+    ("npm run test:unit -- src/a.test.ts", None),
+    ("npx tsx tools/report.ts", None),
+    ("node out/other.js", None),
+    ("rg tables", None),
+])
+def test_g15_forbids_the_commands_the_profile_gives_to_the_harness_whatever_their_names(command, rule):
+    assert codex.forbidden_command(command, repo=renamed_repo()) == rule
+
+
+def test_g15_reads_the_browser_test_folder_and_names_from_the_profile():
+    run = f"npx playwright test {{}} --config {CONFIG}"
+    for spec, repo, allowed in [("checks/browser/a.pw.ts", renamed_repo(), True), ("tests/e2e/a.spec.ts", renamed_repo(), False),
+                                ("checks/browser/a.pw.ts", CONDUIT, False), ("checks/browser/a.pw.ts", None, False)]:
+        assert (codex.forbidden_command(run.format(spec), repo=repo, e2e_config=CONFIG, ux=True) is None) == allowed
 
 
 _GUIDANCE_CLI = '"D:/x y/qa-tools/node_modules/modern-web-guidance/skills/modern-web-guidance/modern-web.mjs"'

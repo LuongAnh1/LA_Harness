@@ -1,7 +1,7 @@
 """Đổi hồ sơ repo của run thành các bước chuẩn bị và bước kiểm chứng mà bộ chạy thực hiện.
 
-Hồ sơ cho lệnh, thư mục, biến riêng và thời hạn. Tên bước, thứ tự, bước nào dùng database của run và bước nào luôn
-chạy là của Harness, giống nhau cho mọi repo.
+Hồ sơ cho lệnh, thư mục, biến riêng và thời hạn. Tên bước, thứ tự, bước nào luôn chạy, và cách bật tắt Postgres
+(`postgres.compose.yaml`) là của Harness, giống nhau cho mọi repo.
 
     `resolve_verification_stage_specs` → `VerificationStageSpec` theo thứ tự `RepoProfile.stage_ids`
     `resolve_verification_preparation_specs` → `VerificationPreparationSpec` cho cài đặt và sinh mã
@@ -10,11 +10,15 @@ chạy là của Harness, giống nhau cho mọi repo.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
 from ..profiles.repo_profile import Command, Preparation, UnitTests
 from .policy import VerificationStagePolicy
 
 
+_POSTGRES = ("docker", "compose", "-f", str(Path(__file__).with_name("postgres.compose.yaml")))
+_POSTGRES_UP = Command(run=(*_POSTGRES, "up", "-d", "--wait", "postgres"), timeout=300)
+_POSTGRES_DOWN = Command(run=(*_POSTGRES, "down", "--volumes", "--remove-orphans"), timeout=180)
 PROFILED_ENV_ALLOWLIST = (
     "PATH",
     "PATHEXT",
@@ -96,13 +100,13 @@ def resolve_verification_stage_specs(policy: VerificationStagePolicy) -> tuple[V
 
     profile, database = policy.profile, policy.profile.database
     return (
-        spec("database_ready", database.up, run_scoped=True),
+        spec("database_ready", _POSTGRES_UP, run_scoped=True),
         # The seed runs twice: a second run on seeded data must also pass.
         spec("migrate_and_seed", database.migrate, run_scoped=True,
              additional_argv=(database.seed, database.seed) if database.seed else ()),
         spec("typecheck", profile.static_check),
-        spec("unit", profile.unit.command, result_report=profile.unit),
+        spec("unit", profile.unit.command, result_report=profile.unit, run_scoped=profile.unit.needs_database),
         *(spec(check.check_id, check.command, run_scoped=check.needs_database) for check in profile.checks),
-        spec("browser_e2e", profile.browser_tests, run_scoped=True),
-        spec("cleanup", database.down, run_scoped=True, always_run=True),
+        spec("browser_e2e", profile.browser_tests.command, run_scoped=True),
+        spec("cleanup", _POSTGRES_DOWN, run_scoped=True, always_run=True),
     )

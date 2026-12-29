@@ -58,7 +58,7 @@ def finding_tests_packet(findings, *, correction, locked, unit_dirs=(), final_re
         "For path:line, use the line where the test( call starts. Do not use an assertion or failure-report line. "
         "Omit :line to select every test in the file only if all its cases belong to this finding. "
         "In a shared spec, name each case by path:line. For several cases use one row and separate the "
-        "selectors with semicolons, e.g. tests/e2e/list.spec.ts:12; tests/e2e/list.spec.ts:24. "
+        "selectors with semicolons, e.g. path/to/list.spec.ts:12; path/to/list.spec.ts:24. "
         "A selected case belongs to exactly one finding.",
         "If the finding cannot be tested, leave Test and Level blank and explain in Untestable reason.",
         "For a test, leave Untestable reason blank. Use the normal Out of scope section for proposed scope extensions.",
@@ -117,7 +117,7 @@ def finding_case_name(case):
     return f"{case['path']}:{case['line']}" if case.get("line") else case["path"]
 
 
-def parse_finding_tests(answer, ids, scope, roots, *, new_unit_paths=(), changed_paths=(), correction=False,
+def parse_finding_tests(answer, ids, scope, rules, *, new_unit_paths=(), changed_paths=(), correction=False,
                         allow_untestable=(), previous_unit_owners=None, previous_selections=()):
     rows = unique_rows(optional_turn_table(
         answer, "## Finding tests", ("F-n", "Test", "Level", "Untestable reason"), allow_empty_cells=True,
@@ -146,7 +146,7 @@ def parse_finding_tests(answer, ids, scope, roots, *, new_unit_paths=(), changed
             for selector in test.split(";"):
                 path, sep, line = selector.strip().partition(":")
                 if (reason or level not in {"api", "ui"} or not is_repo_path(path) or path not in scope
-                        or not is_e2e_spec(path, roots) or (sep and not re.fullmatch(r"[1-9][0-9]*", line))):
+                        or not is_e2e_spec(path, rules) or (sep and not re.fullmatch(r"[1-9][0-9]*", line))):
                     raise ValueError(f"Invalid browser test for {finding_id}: {selector!r}")
                 cases.append({"path": path, "line": int(line) if sep else None, "level": level})
         elif not reason or level or (correction and finding_id not in allow_untestable):
@@ -171,8 +171,11 @@ def _under_e2e_root(path: str, roots: Collection[str]) -> bool:
     return any(path.startswith(root.rstrip("/") + "/") for root in roots)
 
 
-def is_e2e_spec(path: str, roots: Collection[str]) -> bool:
-    return re.search(r"\.spec\.[cm]?[jt]sx?$", path) is not None and _under_e2e_root(path, roots)
+def is_e2e_spec(path: str, rules: Mapping[str, object]) -> bool:
+    # A Plan written before 29-12-2026 names no e2e_suffixes.
+    return path.endswith(tuple(rules.get("e2e_suffixes") or (".spec.ts", ".spec.tsx"))) and _under_e2e_root(
+        path, rules.get("e2e_roots", ()),
+    )
 
 
 def is_unit_test(path: str, rules: Mapping[str, object]) -> bool:

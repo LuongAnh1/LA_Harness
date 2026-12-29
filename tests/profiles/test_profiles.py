@@ -306,6 +306,12 @@ class ProfileRegistryTests(unittest.TestCase):
             "check takes a Harness stage name": lambda row: row["checks"][0].update(id="unit"),
             "unknown need": lambda row: row["checks"][0].update(needs=["internet"]),
             "nothing answers at the API address": lambda row: row["app"]["processes"].pop(0),
+            "unit tests need more than the database": lambda row: row["unit"].update(needs=["database", "redis"]),
+            "the repo never learns its database": lambda row: row["database"].update(env={"DATABASE_URL": "postgresql://x"}),
+            "browser tests outside the e2e component": lambda row: row["browser_tests"].update(folder="tests"),
+            "a port that is no port": lambda row: row["browser_tests"]["ports"].update(web_port=0),
+            "a port under another name": lambda row: row["browser_tests"].update(ports={"api": 3001, "web": 4173}),
+            "a test name without a dot": lambda row: row["unit"].update(suffixes=["test.ts"]),
         }
         for name, edit in cases.items():
             with self.subTest(name), self.assertRaises(HarnessError) as context:

@@ -281,8 +281,7 @@ class _AcceptanceStage:
             with self.flow._qa_guard(step), self.flow._qa_services(step, force_copies=True), \
                     self.flow._qa_copy("acceptance-adapter") as app:
                 app = app or {}
-                web = app.get("SDLC_QA_WEB_URL") or app.get("SDLC_UX_WEB_URL")
-                api = app.get("SDLC_QA_API_URL") or app.get("SDLC_UX_API_URL", "")
+                web, api = app.get("SDLC_QA_WEB_URL"), app.get("SDLC_QA_API_URL", "")
                 open_browser = self.ctx.acceptance_browser
                 browser = open_browser(self.flow.h, web_url=web, api_url=api) if open_browser and web else nullcontext()
                 queue = self.flow._browsers

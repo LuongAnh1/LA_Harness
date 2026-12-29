@@ -21,6 +21,7 @@ from ..core.config import Settings
 from ..core.errors import HarnessError
 from ..events import emit_current
 from ..storage.runtime import RuntimeStore
+from ..verification.policy import verification_policy_for_state
 from ..core.process import kill_process_tree
 from ..storage.locks import WorkspaceFileLock
 from .answers import LlmCompletion
@@ -303,6 +304,7 @@ class CodexWorker:
         mcp_path = answer.with_name(answer.name.replace("_answer.txt", "_mcp.jsonl"))
         errors_path = answer.with_name(answer.name.replace("_answer.txt", "_errors.jsonl"))
         ux_role = session_name in {"codex_ux_session_v1.json", "codex_reviewer_ux_session_v1.json"}
+        repo = verification_policy_for_state(self.store.read_state(self.run_id), run_id=self.run_id).profile
         private = self.store.run_dir(self.run_id) / "acceptance"
         forbidden_paths = []
         if not session_name.startswith("codex_acceptance"):
@@ -318,7 +320,7 @@ class CodexWorker:
             command = item.get("command")
             if not isinstance(command, str) or not command:
                 raise self._error("Invalid Codex command item.")
-            rule = forbidden_command(command, e2e_config=(env or {}).get("SDLC_E2E_CONFIG"),
+            rule = forbidden_command(command, repo=repo, e2e_config=(env or {}).get("SDLC_E2E_CONFIG"),
                                      qa=re.fullmatch(r"codex_qa(_g[1-9][0-9]*)?_session_v1\.json", session_name) is not None,
                                      ux=ux_role, forbidden_paths=forbidden_paths)
             row = {"event": kind, "command": command, "exit_code": item.get("exit_code"),

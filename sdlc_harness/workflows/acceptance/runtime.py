@@ -42,7 +42,8 @@ from .self_check import case_check_ids, check_adapter, check_tests, output_paths
 from ..execution.qa.evidence import _ATTACHMENTS, _UX_ATTACHMENTS, _report_specs, _save_attachment, label_image
 from ..execution.qa.control import control_server, seed_argv
 from ..execution.qa.copies import _database, _resolve, pick_ports, start_processes
-from ..execution.qa.runtime import EVIDENCE_TIMEOUT, _BROWSER_SLOT, qa_session, readonly_role
+from ..execution.engine.e2e import database_client
+from ..execution.qa.runtime import EVIDENCE_TIMEOUT, PG_PATH, _BROWSER_SLOT, qa_session, readonly_role
 
 API_FILE = "adapter/api.ts"
 WEB_FILE = "adapter/web.ts"
@@ -140,8 +141,7 @@ def _removed(path: Path):
 
 
 @contextmanager
-def staged_sources(baseline: Path, lane: Path, checks: list[dict], *, full: bool = False, phone: bool = False,
-                   standalone: bool = False):
+def staged_sources(baseline: Path, lane: Path, checks: list[dict], *, full: bool = False, phone: bool = False):
     """Use the baseline's installed packages, copying only the acceptance sources into an isolated suite."""
     # r5 P40: on Windows tempfile retries every PermissionError as a name clash (about 238,000 tries), so an agent
     # sandbox that may not write in the checkout spun a CPU core for many minutes. One mkdir fails at once instead.
@@ -197,19 +197,7 @@ export function acceptanceRows(value: unknown[]) { journeys.get(test.info())?.ac
         projects = (f'projects: [{{ name: "acceptance" }}, {{ name: "acceptance-timing", repeatEach: 2, '
                     f'testMatch: {json.dumps(timing_files)}, dependencies: ["acceptance"] }}], ' if timing_files else "")
         width, height = (390, 844) if phone else (1280, 720)
-        origins = (
-            # r5 P45: as SQ's QA config, the app origins come from the repository's own Playwright config (the services
-            # the Harness started) unless the Harness passes them; the SA evidence run had neither and every URL failed.
-            'import base from "../playwright.config";\n'
-            'const servers = Array.isArray(base.webServer) ? base.webServer : [base.webServer];\n'
-            'const origin = (name: string) => {\n'
-            '  const url = servers.find((server) => server?.name === name)?.url;\n'
-            '  return url ? new URL(url).origin : "";\n};\n'
-            'process.env.SDLC_QA_API_URL ||= origin("api");\n'
-            'process.env.SDLC_QA_WEB_URL ||= String(base.use?.baseURL ?? "") || origin("web");\n'
-        )
         (path / "playwright.config.ts").write_text(
-            ("" if standalone else origins) +
             f'export default {{ testDir: ".", testMatch: {json.dumps(test_match)}, outputDir: "./test-results", '
             'workers: 1, retries: 0, forbidOnly: true, timeout: 120000, '
             f'{projects}globalSetup: "./browser-slot.ts", '
@@ -304,7 +292,7 @@ def adapter_action(lane: Path, argv: list[str]) -> int:
         if urlsplit(origin).hostname != "127.0.0.1":
             raise ValueError("The isolated baseline API is unavailable")
         modules = Path(os.environ[BASELINE_ROOT]) / "node_modules"
-        with tempfile.TemporaryDirectory() as tmp, staged_sources(Path(tmp), lane, [], standalone=True) as stage:
+        with tempfile.TemporaryDirectory() as tmp, staged_sources(Path(tmp), lane, []) as stage:
             shutil.copyfile((ASSETS / "acceptance_action_transport.ts.txt"), stage / "transport.ts")
             (stage / "action.acc.ts").write_text(
                 'import { test } from "@playwright/test";\nimport { writeFileSync } from "node:fs";\n'
@@ -650,9 +638,7 @@ def _run_viewport(root, lane, checks, *, head, directory, store, run_id, policy,
             return build_full_evidence({"suites": [], "errors": [str(exc)]}, 1, checks, head=head, root=root,
                                        output=root, directory=directory, relative=store.relative, ux=ux, phone=phone)
         report = directory.resolve() / f"playwright-report-{stage.name}.json"
-        effective = {**env, "SDLC_QA_WEB_URL": env.get("SDLC_QA_WEB_URL") or env.get("SDLC_UX_WEB_URL", ""),
-                     "SDLC_QA_API_URL": env.get("SDLC_QA_API_URL") or env.get("SDLC_UX_API_URL", ""),
-                     **extra_env, "PLAYWRIGHT_JSON_OUTPUT_FILE": str(report)}
+        effective = {**env, **extra_env, "PLAYWRIGHT_JSON_OUTPUT_FILE": str(report)}
         try:
             result = _execute(root, ["node", "node_modules/@playwright/test/cli.js", "test", "--config",
                                      str(stage / "playwright.config.ts"), "--reporter=json"], effective,
@@ -704,11 +690,12 @@ ORDER BY source.relname, con.contype, con.conname
 class Baseline:
     def __init__(self, root, store, run_id, policy, *, database_running=False):
         self.root, self.store, self.run_id = root, store, run_id
-        self.app = policy.profile.app
+        self.app, self.database_profile = policy.profile.app, policy.profile.database
+        self.tools = database_client(store.runtime_root)
         self.stages = {spec.stage_id: spec for spec in resolve_verification_stage_specs(policy)}
         self.seed = seed_argv(policy)
         ready = self.stages["database_ready"]
-        self.scoped = {**dict(ready.fixed_env), **run_scoped_env(run_id)}
+        self.scoped = {**dict(ready.fixed_env), **run_scoped_env(run_id, self.database_profile)}
         if not database_running:
             _must_run(root / ready.cwd, ready.argv, self.scoped, timeout=ready.timeout_seconds)
 
@@ -718,10 +705,10 @@ class Baseline:
         name = f"{urlsplit(admin).path.lstrip('/')}_acc_{uuid4().hex[:10]}"
         url = urlunsplit(urlsplit(admin)._replace(path=f"/{name}"))
         migration = self.stages["migrate_and_seed"]
-        env = {**self.scoped, **dict(migration.fixed_env), "DATABASE_URL": url}
+        env = {**self.scoped, "DATABASE_URL": url, **self.database_profile.environment(url), **dict(migration.fixed_env)}
         with ExitStack() as stack:
-            _database(self.root, admin, "fresh", "postgres", name)
-            stack.callback(_database, self.root, admin, "drop", "postgres", name)
+            _database(self.tools, admin, "fresh", "postgres", name)
+            stack.callback(_database, self.tools, admin, "drop", "postgres", name)
             for argv in (migration.argv, *migration.additional_argv):
                 _must_run(self.root / migration.cwd, argv, env, timeout=migration.timeout_seconds)
             yield url, env
@@ -739,7 +726,7 @@ class Baseline:
         typecheck(self.root, lane, checks)
 
     def _database_rows(self, url, query):
-        result = _execute(self.root, ["node", "-e", _DATABASE_ROWS, query],
+        result = _execute(self.tools, ["node", "-e", _DATABASE_ROWS, query],
                           {"SDLC_ACCEPTANCE_CATALOG_URL": url}, timeout=120)
         try:  # The rows decide even if Node exits non-zero at shutdown (r5 P15).
             rows = json.loads(result.stdout)
@@ -759,9 +746,10 @@ class Baseline:
 
     @contextmanager
     def control_environment(self):
-        with self.application() as (api, admin, env), readonly_role(self.root, admin) as readonly, \
-                control_server(self.root, admin, env=env, argv=self.seed) as control:
-            yield {**control, "SDLC_QA_API_URL": api, "SDLC_QA_DATABASE_URL": readonly}, self.catalog(admin)
+        with self.application() as (api, admin, env), readonly_role(self.tools, admin) as readonly, \
+                control_server(self.root, admin, env=env, argv=self.seed, database=self.database_profile) as control:
+            yield {**control, "SDLC_QA_API_URL": api, "SDLC_QA_DATABASE_URL": readonly,
+                   PG_PATH: str(self.tools / "package.json")}, self.catalog(admin)
 
     def run(self, lane, checks):
         ref = f"acceptance_baseline_{uuid4().hex}.json"
@@ -835,7 +823,7 @@ def collect_baseline_facts(settings, store, run_id, state, base_sha):
     seed_accounts = []
     with _baseline_worktree(settings.target_repo_path, base_sha, policy, run_id) as root:
         prepare_blind_compiler(root, store.run_dir(run_id) / "acceptance-tools" / "node_modules")
-        routes = route_inventory(root, dict(snapshot.resolved_component_roots or ()))
+        routes = route_inventory(root, dict(snapshot.resolved_component_roots or ()), policy.profile.test_suffixes)
         baseline = Baseline(root, store, run_id, policy)
         with baseline.database() as (url, _):
             for row in baseline._database_rows(url, _COLUMNS_SQL):

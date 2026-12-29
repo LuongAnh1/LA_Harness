@@ -43,12 +43,13 @@ from ....agents.execution.scope import (
     reviewer_scope_packet,
     write_scope,
 )
-from ....agents.execution.turn import SEED_TEST_INSTRUCTIONS, turn_packet, turn_test_intents
+from ....agents.execution.turn import seed_test_instructions, turn_packet, turn_test_intents
 from ....core.errors import HarnessError
 from ....workers.codex import CodexMcp, CodexTurn
 from ....repo_context.plan_facts import package_of
 from ....repo_context.manifests import package_workspaces
 from ....verification.registry import resolve_verification_preparation_specs
+from ....verification.runner import DATABASE_STAGES
 from .e2e import e2e_command
 from ..agent_tools import finding_edits as hoc_finding_edits, turn_selfcheck as hoc_turn_selfcheck
 from .shared import (
@@ -58,7 +59,6 @@ from .shared import (
 
 _G15_RETURNS = 2  # G15 blocks one turn may get back before it stops the run (owner 2026-11-29)
 _MEMORY_RETURNS = 6  # memory pauses and held-back browser runs one QA turn may wait out
-_DB_STAGES = ("database_ready", "migrate_and_seed")
 _UX_TURN_TIMEOUT = 3600  # ux fixes the UI, adapts journeys and browser specs and runs them in one turn (owner 2026-12-01)
 
 
@@ -83,7 +83,7 @@ class _Turns:
         if previous and db_package is not None:
             changed = git._changed(root, previous, "HEAD")
             if any(package_of(path, self.record["package_dirs"]) == db_package for path in changed):
-                extras = _DB_STAGES
+                extras = DATABASE_STAGES
         options = {}
         allowed = self._on_main(self._allowed_red_unit_files)
         if allowed:
@@ -463,6 +463,7 @@ class _Turns:
         packet = turn_packet(
             self.ctx.plan, tasks, mode=self.ctx.mode, role=actor.id, barrels=self.barrels,
             new_design_files=self.ctx.new_design_files, typecheck=self.commands["typecheck"], unit=self.commands["unit"],
+            browser_tests=self.commands["browser_e2e"], unit_needs_database=self.unit_needs_database,
             events=inbox, fix=fix, extensions=extensions, integration_pass=started.get("integration_pass"),
             integration_facts=self.ctx.integration_facts,
             e2e_command=e2e_command() if self._runs_specs(actor.id, kind) else None,
@@ -478,7 +479,7 @@ class _Turns:
                 unit_dirs=self.unit_dirs, final_revision=finding_tests.get("final_revision", False),
             )
             if self.ctx.seed_test_session and self._runs_specs(actor.id, kind):
-                packet += SEED_TEST_INSTRUCTIONS
+                packet += seed_test_instructions(self.ctx.verification_policy.profile)
         declared = write_scope(self.ctx.plan, tasks, barrels=self.barrels) | extensions
         if parent:
             packet += ("\nA Git merge is pending. Explain any necessary resolution outside these files for review.\n"
@@ -505,10 +506,9 @@ class _Turns:
             packet = _INTERRUPT + "\n\n" + packet
         message = f"H-OC {actor.id} {kind}: {', '.join(tasks)}"
         editable_head = self._head(root)
-        roots = self.test_rules.get("e2e_roots", ())
 
         def is_test(path):
-            return is_e2e_spec(path, roots) or is_unit_test(path, self.test_rules)
+            return is_e2e_spec(path, self.test_rules) or is_unit_test(path, self.test_rules)
 
         previous_selections = []
         if finding_tests and finding_tests["correction"]:
@@ -549,7 +549,7 @@ class _Turns:
             case_moves.update(moves)
             selection = parse_finding_tests(
                 text, [item["finding_id"] for item in finding_tests["findings"]], scope | (changed - locked) | (locked & declared),
-                roots, new_unit_paths=new_unit_paths, changed_paths=turn_files, correction=finding_tests["correction"],
+                self.test_rules, new_unit_paths=new_unit_paths, changed_paths=turn_files, correction=finding_tests["correction"],
                 allow_untestable={item["finding_id"] for item in finding_tests["findings"]
                                   if finding_tests.get("final_revision") and (item.get("untestable_reason")
                                       or item.get("dispute_decision") == "invalid_finding")},

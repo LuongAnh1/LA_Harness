@@ -12,6 +12,9 @@ from __future__ import annotations
 from collections.abc import Collection, Iterable, Mapping, Sequence
 import json
 import re
+import shlex
+
+from ...profiles.repo_profile import RepoProfile
 from ...repo_context.plan_facts import clean_path
 
 from .answers import answer_lines, parse_turn_end, plain_cell_path, table_rows, unique_rows
@@ -27,7 +30,7 @@ _INTENT_RULE = (
 
 
 _FORBIDDEN_RULE = (  # G15, enforced by the Codex transport
-    "Never run docker, database clients or migrations, seed scripts, `npm run test:e2e` or other browser-test runs "
+    "Never run docker, database clients or migrations, seed scripts, {browser_tests}browser-test runs "
     "(except the command a Running your specs section gives), servers or dev/preview scripts, network clients, "
     "package installs, git commands that change commits, refs, branches or the stash, or process control. Inline "
     "node or python may read files but not open connections or start processes. The Harness kills such a command "
@@ -35,25 +38,41 @@ _FORBIDDEN_RULE = (  # G15, enforced by the Codex transport
 )
 
 
-SEED_TEST_INSTRUCTIONS = """
+_SEED_TEST_INSTRUCTIONS = """
 
 ## Checking a seed scenario
 
-Write a portable Playwright spec under tests/e2e with the suffix .seed.spec.ts.
-Run the file from the worktree root with: python docs/sdlc-local/run_finding.py tests/e2e/<name>.seed.spec.ts
+Write a portable Playwright spec under {folder} with the suffix {suffix}.
+Run the file from the worktree root with: python docs/sdlc-local/run_finding.py {folder}/<name>{suffix}
 The launcher prepares a fresh seeded database and API, waits for Playwright and returns its results.
 In the spec, use SEED_CASE_API_URL and SEED_CASE_DATABASE_URL as a pair when provided. For plain repository
-Playwright/CI, use the repository's normal test API origin and DATABASE_URL. Reject a partially supplied pair.
+Playwright/CI, use the repository's normal test API origin and {variables}. Reject a partially supplied pair.
 Use that API for setup, mutations and assertions. Await the repository's own seed command against that exact
-database between the mutation and the readback. For this repository, the launcher and npm test scripts provide
-npm_execpath: invoke Node with [process.env.npm_execpath, "run", "db:seed"] from the repository root and set
-DATABASE_URL in the child's environment to the chosen URL. Wait for success before asserting the readback.
+database between the mutation and the readback. For this repository, {seed} and set
+{variables} in the child's environment to the chosen URL. Wait for success before asserting the readback.
 Allow time for this step in the test timeout.
 Keep Harness modules and control tokens out of the spec. Playwright discovery must work before opening a DB
 or requiring credentials. In the plain repository run, keep reruns and mutations isolated from fixtures used
 by other tests, including parallel execution and failures. Preserve the seed assertion in that run.
 Use the file launcher for seed scenarios; ordinary Playwright checks use the normal command in this packet.
 """
+
+
+def seed_test_instructions(profile: RepoProfile) -> str:
+    """How to test a seed scenario in this repository. Only for a repository that has a seed command."""
+
+    database, tests = profile.database, profile.browser_tests
+    where = "the repository root" if database.migrate.cwd == "." else f"`{database.migrate.cwd}`"
+    if database.seed[0] == "npm":
+        words = ", ".join(["process.env.npm_execpath", *map(json.dumps, database.seed[1:])])
+        seed = f"the launcher and npm test scripts provide\nnpm_execpath: invoke Node with [{words}] from {where}"
+    else:
+        seed = f"run the argv {json.dumps(list(database.seed))} from {where}"
+    text = _SEED_TEST_INSTRUCTIONS
+    for slot, value in (("{folder}", tests.folder), ("{suffix}", tests.seed_suffix), ("{seed}", seed),
+                        ("{variables}", " and ".join(name for name, value in database.env if "{database_url}" in value))):
+        text = text.replace(slot, value)
+    return text
 
 
 def turn_test_intents(
@@ -310,6 +329,8 @@ def turn_packet(
     test_first_locked: Collection[str] = (),
     repair_requests: Sequence[Mapping[str, object]] = (),
     generate: tuple[str, Sequence[str]] | None = None,
+    browser_tests: Sequence[str] = (),
+    unit_needs_database: bool = False,
 ) -> str:
     """Render a normal, fix, or test-first turn.
 
@@ -422,7 +443,11 @@ def turn_packet(
     if generate and generate[0] in scope and not test_step:
         lines.append(f"- After you change `{generate[0]}`, before typecheck: argv `{json.dumps(list(generate[1]))}`. "
                      "It rewrites the generated source, which Git ignores.")
-    lines.append(_FORBIDDEN_RULE)
+    if unit_needs_database:
+        lines.append("- The unit tests need a database, which only the Harness's gate has: it runs them after your turn. "
+                     "Do not return BLOCKED because they cannot connect here.")
+    lines.append(_FORBIDDEN_RULE.replace(
+        "{browser_tests}", f"`{shlex.join(browser_tests)}` or other " if browser_tests else ""))
     if test_step:
         lines += [
             "", "Assert only what each intent's ACs require. You may run the unit tests with the unit argv above.",

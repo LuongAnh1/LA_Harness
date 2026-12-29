@@ -21,6 +21,7 @@ import shutil
 import threading
 
 from ....core.process import run_bounded
+from ....profiles.repo_profile import Database
 
 
 def seed_argv(verification_policy) -> list[str] | None:
@@ -32,17 +33,19 @@ def seed_argv(verification_policy) -> list[str] | None:
 
 
 @contextmanager
-def control_server(root: Path, admin_url: str, *, env: dict[str, str], argv: list[str] | None, runner=run_bounded,
-                   browser_gate=None, holder: str = ""):
+def control_server(root: Path, admin_url: str, *, env: dict[str, str], argv: list[str] | None, database: Database,
+                   runner=run_bounded, browser_gate=None, holder: str = ""):
     """Yield the env keys of a running control endpoint (`SDLC_QA_CONTROL_URL`, `SDLC_QA_CONTROL_TOKEN`, and
     `SDLC_QA_BROWSER_QUEUE` when `browser_gate`, a `hoc_resources.BrowserQueue`, serves this copy's Playwright runs
-    as `holder`: `/browser/acquire` answers once the run may start, `/browser/release` ends it)."""
+    as `holder`: `/browser/acquire` answers once the run may start, `/browser/release` ends it). `argv` is the seed
+    command; it runs where `database.migrate` runs, on the database `admin_url` names."""
 
     if not argv and browser_gate is None:
         yield {}
         return
     token = secrets.token_hex(16)
     lock = threading.Lock()
+    seed_env = {**os.environ, **env, "DATABASE_URL": admin_url, **database.environment(admin_url), **dict(database.migrate.env)}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_args):  # keep the Harness console quiet
@@ -64,7 +67,7 @@ def control_server(root: Path, admin_url: str, *, env: dict[str, str], argv: lis
                 self._send(200, {"ok": True})
                 return
             with lock:
-                result = runner(argv, cwd=str(root), timeout=300, env={**os.environ, **env, "DATABASE_URL": admin_url})
+                result = runner(argv, cwd=str(root / database.migrate.cwd), timeout=300, env=seed_env)
             tail = ((result.stdout or "") + (result.stderr or ""))[-800:]
             self._send(200 if result.returncode == 0 else 500, {"ok": result.returncode == 0, "tail": tail})
 

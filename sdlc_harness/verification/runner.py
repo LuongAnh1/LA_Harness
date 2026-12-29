@@ -23,7 +23,7 @@ from typing import Any
 
 from ..core.errors import HarnessError
 from ..core.process import run_bounded
-from ..profiles.repo_profile import fill
+from ..profiles.repo_profile import Database, fill
 from .policy import VerificationStagePolicy
 from .registry import (
     PROFILED_ENV_ALLOWLIST,
@@ -40,6 +40,7 @@ MAX_OUTPUT_CHARS = 20000
 _RUN_DATABASE_USER = "postgres"
 _RUN_DATABASE_PASSWORD = "postgres"
 _RUN_DATABASE_NAME = "sdlc_app"
+DATABASE_STAGES = ("database_ready", "migrate_and_seed")
 
 
 @dataclass(frozen=True)
@@ -152,14 +153,16 @@ class VerificationRunner:
         report_unit_tests: bool = False,
         unit_file: str | None = None,
         seed_test_env: dict[str, str] | None = None,
+        database_name: str = _RUN_DATABASE_NAME,
     ) -> VerificationResult:
-        """Run an ordered selection of pinned stages with optional Harness-owned unit evidence."""
+        """Run an ordered selection of pinned stages with optional Harness-owned unit evidence, on the run's database
+        or on another one of the same Postgres."""
 
         selected = set(stage_ids)
         if (not selected
                 or tuple(stage for stage in verification_policy.stage_ids if stage in selected) != stage_ids
                 or (report_unit_tests and "unit" not in selected)
-                or (unit_file is not None and (not report_unit_tests or stage_ids != ("unit",)))):
+                or (unit_file is not None and (not report_unit_tests or selected - set(DATABASE_STAGES) != {"unit"}))):
             raise HarnessError(
                 "verification_stage_policy_invalid", "Invalid Harness stage selection for the run policy.", run_id=run_id,
             )
@@ -171,6 +174,7 @@ class VerificationRunner:
             report_unit_tests=report_unit_tests,
             unit_file=unit_file,
             seed_test_env=seed_test_env,
+            database_name=database_name,
         )
 
     def prepare_worktree(
@@ -206,9 +210,11 @@ class VerificationRunner:
         report_unit_tests: bool = False,
         unit_file: str | None = None,
         seed_test_env: dict[str, str] | None = None,
+        database_name: str = _RUN_DATABASE_NAME,
     ) -> VerificationResult:
         """Chạy ordered smoke suite bằng registry, không đọc executable data từ packet."""
 
+        database, tests = verification_policy.profile.database, verification_policy.profile.browser_tests
         specs = resolve_verification_stage_specs(verification_policy)
         # Harness-owned env reaches exactly one stage each; no other stage sees these keys.
         stage_extra_env = {
@@ -301,6 +307,8 @@ class VerificationRunner:
             env = _profiled_verification_env(
                 spec,
                 run_id=run_id,
+                database=database,
+                database_name=database_name,
                 extra_env=stage_extra_env.get(spec.stage_id) or None,
             )
             programs = {argv[0]: shutil.which(argv[0], path=_environment_value(env, "PATH") or "") for argv in argvs}
@@ -318,6 +326,7 @@ class VerificationRunner:
             spec.stage_id: _stage_env_keys(
                 spec,
                 run_id=run_id,
+                database=database,
                 extra_env=stage_extra_env.get(spec.stage_id) or {},
             )
             for spec, *_ in prepared
@@ -357,7 +366,7 @@ class VerificationRunner:
                 completed_steps: list[subprocess.CompletedProcess[str]] = []
                 for _, step_argv in command_steps:
                     portable = (spec.stage_id == "browser_e2e" and seed_test_env
-                                and any((target_root / "tests/e2e").rglob("*.seed.spec.ts")))
+                                and any((target_root / tests.folder).rglob(f"*{tests.seed_suffix}")))
                     with (seed_spec_environment(seed_test_env) if portable else nullcontext({})) as case:
                         completed_step = run_bounded(
                             step_argv, cwd=str(stage_cwd), env={**env, **case}, timeout=spec.timeout_seconds,
@@ -495,6 +504,8 @@ def _profiled_verification_env(
     spec: VerificationStageSpec | VerificationPreparationSpec,
     *,
     run_id: str | None = None,
+    database: Database | None = None,
+    database_name: str = _RUN_DATABASE_NAME,
     extra_env: dict[str, str] | None = None,
 ) -> dict[str, str]:
     allowed = {key.casefold() for key in PROFILED_ENV_ALLOWLIST}
@@ -502,27 +513,33 @@ def _profiled_verification_env(
     env.update(dict(spec.fixed_env))
     env.update(extra_env or {})
     if run_id and isinstance(spec, VerificationStageSpec) and spec.run_scoped:
-        env.update(run_scoped_env(run_id))
+        env.update(run_scoped_env(run_id, database, database_name))
     return env
 
 
-def run_scoped_env(run_id: str) -> dict[str, str]:
-    """Per-run database isolation for the run-scoped stages."""
+def run_database_port(run_id: str) -> int:
+    return 50000 + (int(hashlib.sha256(run_id.encode("utf-8")).hexdigest()[:8], 16) % 10000)
+
+
+def run_scoped_env(run_id: str, database: Database, database_name: str = _RUN_DATABASE_NAME) -> dict[str, str]:
+    """Biến môi trường trỏ tới Postgres riêng của run.
+
+    `postgres.compose.yaml` đọc các biến tên dự án, ảnh, cổng và tài khoản. `DATABASE_URL` là tên Harness tự dùng; code
+    của repo đọc địa chỉ qua các biến khai ở `database.env` trong hồ sơ. `database_name` khác tên mặc định thì địa chỉ
+    trỏ tới database đó, vẫn trong cùng Postgres."""
 
     digest = hashlib.sha256(run_id.encode("utf-8")).hexdigest()
-    port = 50000 + (int(digest[:8], 16) % 10000)
+    port = run_database_port(run_id)
+    url = f"postgresql://{_RUN_DATABASE_USER}:{_RUN_DATABASE_PASSWORD}@127.0.0.1:{port}/{database_name}"
     return {
         "COMPOSE_PROJECT_NAME": f"sdlc_{digest[:10]}",
+        "SDLC_POSTGRES_IMAGE": database.image,
         "SDLC_POSTGRES_PORT": str(port),
-        # Compose reads these to create the database DATABASE_URL names; without them it
-        # falls back to the target's own defaults and authentication fails.
         "POSTGRES_USER": _RUN_DATABASE_USER,
         "POSTGRES_PASSWORD": _RUN_DATABASE_PASSWORD,
         "POSTGRES_DB": _RUN_DATABASE_NAME,
-        "DATABASE_URL": (
-            f"postgresql://{_RUN_DATABASE_USER}:{_RUN_DATABASE_PASSWORD}"
-            f"@127.0.0.1:{port}/{_RUN_DATABASE_NAME}"
-        ),
+        "DATABASE_URL": url,
+        **database.environment(url),
     }
 
 
@@ -530,6 +547,7 @@ def _stage_env_keys(
     spec: VerificationStageSpec,
     *,
     run_id: str | None,
+    database: Database,
     extra_env: dict[str, str],
 ) -> dict[str, object]:
     """Record fixed environment values and the names of inherited, run-scoped and seed keys."""
@@ -539,7 +557,7 @@ def _stage_env_keys(
         "inherited": sorted(key for key in os.environ if key.casefold() in allowed),
         "fixed": dict(spec.fixed_env),
         "run_scoped": (
-            sorted(run_scoped_env(run_id)) if run_id and spec.run_scoped else []
+            sorted(run_scoped_env(run_id, database)) if run_id and spec.run_scoped else []
         ),
         "harness": sorted(extra_env),
         "harness_constants": {},

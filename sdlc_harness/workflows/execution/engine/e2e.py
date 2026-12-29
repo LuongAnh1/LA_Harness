@@ -3,7 +3,7 @@
 Harness chuẩn bị môi trường để agent có thể dùng Playwright trên đúng ứng dụng
 và database của run. Với finding, Harness có thể chạy riêng các selector cần kiểm.
 
-    `integration_e2e_session` → chuẩn bị dịch vụ và browser → cấp môi trường cho lượt
+    `integration_e2e_session` → tạo bảng, nạp dữ liệu → bật app theo hồ sơ → cấp môi trường cho lượt
     `run_selected_tests` → chọn spec hoặc case → đọc JSON Playwright → lưu kết quả
 
 Kết quả chạy gắn với selector và báo cáo của lần thử. Phiên đóng tiến trình do
@@ -13,82 +13,35 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager, nullcontext
+from dataclasses import replace
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import shutil
 import subprocess
-import tempfile
-import time
+from threading import Lock
 from typing import Literal, Protocol, TypedDict
 from uuid import uuid4
 
-from ....agents.execution.qa import QA_LOCAL
 from ....core.errors import HarnessError
+from ....profiles.repo_profile import AppProcess, BrowserTests
 from ....verification.policy import VerificationStagePolicy
 from ....storage.runtime import RuntimeStore
 from ....verification.registry import resolve_verification_stage_specs
-from ....core.process import kill_process_tree, run_bounded
-from ....verification.runner import VerificationRunner, run_scoped_env
+from ....core.process import run_bounded
+from ....verification.runner import DATABASE_STAGES, VerificationRunner, run_scoped_env
 
 AGENT_CONFIG = "docs/sdlc-local/playwright.harness.config.ts"
-_HOLD_CONFIG = "docs/sdlc-local/playwright.hold.config.ts"
-_HOLD_SPEC = "docs/sdlc-local/hold.harness.ts"
-_DEV_HOLD_CONFIG = f"{QA_LOCAL}/playwright.ux.hold.config.ts"
-_DEV_HOLD_SPEC = f"{QA_LOCAL}/hold.ux.harness.ts"
-_PREPARATION_STAGES = ("database_ready", "migrate_and_seed", "frontend_build")
 _BROWSER_PREFIXES = ("chromium_headless_shell-", "ffmpeg-", "winldd-")
-_READY_TIMEOUT = 240
 
-_AGENT_CONFIG_TEXT = """import base from "../../playwright.config";
+_AGENT_CONFIG_TEXT = """import base from __CONFIG__;
 
 // Written by the SDLC Harness for one integration turn: the services already run, started by the Harness.
-export default { ...base, testDir: "../../tests/e2e", outputDir: "../../test-results", webServer: undefined,
-  ...(!process.env.SEED_CASE_API_URL ? { testIgnore: [base.testIgnore ?? [], "**/*.seed.spec.ts"].flat() } : {}) };
+export default { ...base, testDir: __FOLDER__, outputDir: "../../test-results", webServer: undefined,
+  ...(!process.env.SEED_CASE_API_URL ? { testIgnore: [base.testIgnore ?? [], __SEED__].flat() } : {}) };
 """
-_HOLD_CONFIG_TEXT = """import base from "../../playwright.config";
-
-// Written by the SDLC Harness: boots the repository's webServer entries and keeps them up during one turn.
-export default {
-  ...base, testDir: ".", testMatch: "hold.harness.ts", outputDir: "../../test-results/.harness-hold",
-  reporter: "line", retries: 0, workers: 1, timeout: 0,
-};
-"""
-_DEV_HOLD_CONFIG_TEXT = """import { fileURLToPath } from "node:url";
-import base from "../../../playwright.config";
-
-const root = fileURLToPath(new URL("../../../", import.meta.url));
-const servers = Array.isArray(base.webServer) ? base.webServer : [base.webServer];
-function serverUrl(name: string) {
-  const url = servers.find((server) => server?.name === name)?.url;
-  if (!url) throw new Error(`The pinned Playwright config must name the ${name} server and its URL`);
-  return new URL(url);
-}
-const web = serverUrl("web");
-const api = serverUrl("api");
-const port = web.port || (web.protocol === "https:" ? "443" : "80");
-const webCommand = __WEB_COMMAND__.replace("{port}", port);
-process.env.SDLC_E2E_ORIGINS = JSON.stringify({ web_url: web.origin, api_url: api.origin });
-export default {
-  ...base, testDir: ".", testMatch: "hold.ux.harness.ts", outputDir: "../../../test-results/.harness-ux-hold",
-  reporter: "line", retries: 0, workers: 1, timeout: 0,
-  webServer: servers.map((server) =>
-    server?.name === "web" ? { ...server, cwd: root, command: webCommand } : { ...server, cwd: root }),
-};
-"""
-_HOLD_SPEC_TEXT = """import { test } from "@playwright/test";
-import { existsSync, renameSync, writeFileSync } from "node:fs";
-
-test("SDLC Harness keeps the services up for one integration turn", async () => {
-  test.setTimeout(0);
-  const ready = process.env.SDLC_E2E_READY ?? "";
-  writeFileSync(ready + ".tmp", process.env.SDLC_E2E_ORIGINS ?? "ready");
-  renameSync(ready + ".tmp", ready);
-  while (!existsSync(process.env.SDLC_E2E_STOP ?? "")) {
-    await new Promise((resolve) => setTimeout(resolve, 500));
-  }
-});
-"""
+_PG_VERSION = "8.23.1"
+_TOOLS_LOCK = Lock()
 
 
 class SelectedTest(TypedDict):
@@ -122,6 +75,41 @@ def e2e_command(config: str = AGENT_CONFIG) -> str:
     return f"{npx} playwright test <spec files> --config {config}"
 
 
+def base_config(tests: BrowserTests, folder: str) -> str:
+    """Đường dẫn để file cấu hình của Harness nằm trong `folder` nạp cấu hình Playwright của repo."""
+
+    return "../" * len(PurePosixPath(folder).parts) + str(PurePosixPath(tests.config).with_suffix(""))
+
+
+def _agent_config(tests: BrowserTests) -> str:
+    text = _AGENT_CONFIG_TEXT
+    for slot, value in (("__CONFIG__", base_config(tests, "docs/sdlc-local")), ("__FOLDER__", f"../../{tests.folder}"),
+                        ("__SEED__", f"**/*{tests.seed_suffix}")):
+        text = text.replace(slot, json.dumps(value))
+    return text
+
+
+def database_client(runtime_root: Path) -> Path:
+    """Thư mục có gói `pg` của Harness, để đọc database mà không mượn thư viện của repo. Chưa có thì cài một lần."""
+
+    tools = runtime_root.resolve() / "qa-tools"
+    installed = tools / "node_modules/pg/package.json"
+    with _TOOLS_LOCK:
+        if not installed.is_file() or json.loads(installed.read_bytes()).get("version") != _PG_VERSION:
+            npm = shutil.which("npm")
+            if npm is None:
+                raise HarnessError("hoc_e2e_session_failed", "npm was not found, so the Harness cannot install pg.")
+            tools.mkdir(parents=True, exist_ok=True)
+            if not (tools / "package.json").is_file():  # without one, npm installs into a parent folder that has it
+                (tools / "package.json").write_text('{"name": "sdlc-qa-tools", "private": true}', encoding="utf-8")
+            result = run_bounded([npm, "install", "--save-exact", "--ignore-scripts", "--no-audit", "--no-fund",
+                                  f"pg@{_PG_VERSION}"], cwd=str(tools), env=dict(os.environ), timeout=300)
+            if result.returncode:
+                raise HarnessError("hoc_e2e_session_failed", f"Installing pg@{_PG_VERSION} into {tools} failed: "
+                                   f"{(result.stderr or result.stdout)[-600:]}")
+    return tools
+
+
 def sandbox_browsers(runtime_root: Path) -> Path | None:
     """A copy of the installed Playwright browsers the Codex sandbox account can read (Windows only).
 
@@ -143,9 +131,12 @@ def sandbox_browsers(runtime_root: Path) -> Path | None:
     return target
 
 
-def fresh_run_database(root: Path, *, run_id: str, verification_policy: VerificationStagePolicy) -> None:
+def fresh_run_database(
+    root: Path, *, store: RuntimeStore, run_id: str, verification_policy: VerificationStagePolicy, **name: str,
+) -> None:
     """Start the run's database and recreate it empty, so the next migrations and seed fill it alone (owner
-    2026-11-30 for QA runs; 2026-12-01 for every pipeline: red journeys left published rows that broke an e2e spec)."""
+    2026-11-30 for QA runs; 2026-12-01 for every pipeline: red journeys left published rows that broke an e2e spec).
+    `database_name` picks another database of the same Postgres."""
 
     from ..qa.copies import recreate_database  # imports this module
 
@@ -154,85 +145,61 @@ def fresh_run_database(root: Path, *, run_id: str, verification_policy: Verifica
     )
     if ready.status != "passed":
         raise HarnessError("hoc_e2e_session_failed", f"Starting the run database failed: {ready.reason}", run_id=run_id)
-    e2e = next((item for item in resolve_verification_stage_specs(verification_policy)
-                if item.stage_id == "browser_e2e"), None)
-    if e2e is None:
-        raise HarnessError("hoc_e2e_session_failed", "The pinned verification policy names no browser_e2e stage.",
-                           run_id=run_id)
-    recreate_database(root, {**dict(e2e.fixed_env), **run_scoped_env(run_id)}["DATABASE_URL"])
+    recreate_database(database_client(store.runtime_root),
+                      run_scoped_env(run_id, verification_policy.profile.database, **name)["DATABASE_URL"])
 
 
 @contextmanager
 def integration_e2e_session(
     root: Path, *, store: RuntimeStore, run_id: str, verification_policy: VerificationStagePolicy,
-    artifact_prefix: str = "hoc_e2e", fresh_database: bool = False, web_command: str | None = None,
+    artifact_prefix: str = "hoc_e2e", fresh_database: bool = False, dev_server: tuple[str, ...] | None = None,
 ) -> Iterator[dict[str, str]]:
-    """Yield the extra environment of one integration turn while the run's services are up. `fresh_database` first
-    drops and recreates the run's database, so migrations and the seed fill it alone (SQ, owner 2026-11-30).
-    `web_command` swaps in the dev server for SU, filling `{port}` from the web URL and returning both origins."""
+    """Yield the extra environment of one integration turn while the run's services are up, on the ports the
+    repository's browser tests call. `fresh_database` first drops and recreates the run's database, so migrations and
+    the seed fill it alone (SQ, owner 2026-11-30). `dev_server` serves the web from its sources instead of a build, so
+    an agent sees its edits (SU)."""
+
+    from ..qa.copies import _port_free, start_app  # imports this module
 
     def failure(message: str) -> HarnessError:
         return HarnessError("hoc_e2e_session_failed", message, run_id=run_id)
 
-    stages = tuple(stage for stage in verification_policy.stage_ids if stage in _PREPARATION_STAGES)
-    if "browser_e2e" not in verification_policy.stage_ids or set(stages) != set(_PREPARATION_STAGES):
-        raise failure("The pinned verification policy cannot prepare browser specs for the agent.")
     if fresh_database:
-        fresh_run_database(root, run_id=run_id, verification_policy=verification_policy)
+        fresh_run_database(root, store=store, run_id=run_id, verification_policy=verification_policy)
     prepared = VerificationRunner().run_harness_stages(
-        target_path=root, run_id=run_id, verification_policy=verification_policy, stage_ids=stages,
+        target_path=root, run_id=run_id, verification_policy=verification_policy, stage_ids=DATABASE_STAGES,
     )
     prepared_log = store.write_json_artifact(run_id, f"{artifact_prefix}_prepare_{uuid4().hex}.json", prepared.to_dict())
     if prepared.status != "passed":
-        raise failure(f"Preparing the database and web build failed: {prepared.reason} ({store.relative(prepared_log)})")
+        raise failure(f"Preparing the database failed: {prepared.reason} ({store.relative(prepared_log)})")
 
-    spec = next(item for item in resolve_verification_stage_specs(verification_policy)
-                if item.stage_id == "browser_e2e")
+    app, tests = verification_policy.profile.app, verification_policy.profile.browser_tests
+    if dev_server:
+        web = AppProcess(name="web", run=dev_server, cwd=".", env=app.build.env if app.build else (), ready="{web_url}")
+        app = replace(app, build=None, processes=(*app.api_processes, web))
+    ports = (tests.api_port, tests.web_port)
+    if busy := sorted({port for port in ports if not _port_free(port)}):
+        raise failure(f"Port {', '.join(map(str, busy))} is in use, and the repository's browser tests call it.")
+    spec = next(item for item in resolve_verification_stage_specs(verification_policy) if item.stage_id == "browser_e2e")
+    env = {**dict(spec.fixed_env), **run_scoped_env(run_id, verification_policy.profile.database)}
     browsers = sandbox_browsers(store.runtime_root)
-    hold_config, hold_spec, config_text = _HOLD_CONFIG, _HOLD_SPEC, _HOLD_CONFIG_TEXT
-    if web_command is not None:
-        hold_config, hold_spec = _DEV_HOLD_CONFIG, _DEV_HOLD_SPEC
-        config_text = _DEV_HOLD_CONFIG_TEXT.replace("__WEB_COMMAND__", json.dumps(web_command, ensure_ascii=False))
-    scoped = {**dict(spec.fixed_env), **run_scoped_env(run_id)}
-    npx = _npx(failure)
-    log_path = store.artifact_path(run_id, f"{artifact_prefix}_services_{uuid4().hex}.log")
-    log_path.parent.mkdir(parents=True, exist_ok=True)
+    if browsers is not None:
+        env["PLAYWRIGHT_BROWSERS_PATH"] = str(browsers)
     with ExitStack() as cleanup:
-        for name, text in ((AGENT_CONFIG, _AGENT_CONFIG_TEXT), (hold_config, config_text), (hold_spec, _HOLD_SPEC_TEXT)):
-            path = root / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            cleanup.callback(path.unlink, missing_ok=True)
-            path.write_text(text, encoding="utf-8")
-        signals = Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="sdlc-e2e-", ignore_cleanup_errors=True)))
-        ready, stop = signals / "ready", signals / "stop"
-        log = cleanup.enter_context(log_path.open("wb"))
-        process = subprocess.Popen(
-            [npx, "playwright", "test", "--config", hold_config], cwd=root, stdout=log, stderr=subprocess.STDOUT,
-            env={**os.environ, **scoped, "SDLC_E2E_READY": str(ready), "SDLC_E2E_STOP": str(stop)},
-            start_new_session=os.name != "nt",
-        )
+        config = root / AGENT_CONFIG
+        config.parent.mkdir(parents=True, exist_ok=True)
+        cleanup.callback(config.unlink, missing_ok=True)
+        config.write_text(_agent_config(tests), encoding="utf-8")
         try:
-            deadline = time.monotonic() + _READY_TIMEOUT
-            while not ready.exists():
-                if process.poll() is not None or time.monotonic() > deadline:
-                    raise failure(f"The services did not start for the integration turn ({store.relative(log_path)}).")
-                time.sleep(0.5)
-            env = {**scoped, "SDLC_E2E_CONFIG": AGENT_CONFIG}
-            if browsers is not None:
-                env["PLAYWRIGHT_BROWSERS_PATH"] = str(browsers)
-            if web_command is not None:
-                try:
-                    origins = json.loads(ready.read_text(encoding="utf-8"))
-                    env.update(SDLC_UX_WEB_URL=origins["web_url"], SDLC_UX_API_URL=origins["api_url"])
-                except (OSError, KeyError, TypeError, ValueError) as exc:
-                    raise failure(f"Could not read the web and API origins from the hold spec ({store.relative(log_path)}).") from exc
-            yield env
-        finally:
-            try:
-                stop.touch()
-                process.wait(timeout=60)
-            except (OSError, subprocess.TimeoutExpired):
-                kill_process_tree(process)
+            api_url, web_url, _ = start_app(
+                cleanup, root, app, name="the turn", env=env, database_url=env["DATABASE_URL"], ports=ports,
+                # Outside the worktree: the repository's browser tests empty test-results when they start.
+                out_dir=store.run_dir(run_id).resolve() / f"{artifact_prefix}_web_{uuid4().hex}",
+                log_path=lambda name: store.artifact_path(run_id, f"{artifact_prefix}_{name}_{uuid4().hex}.log"),
+            )
+        except HarnessError as exc:
+            raise failure(f"The services did not start for the turn: {exc.message}") from exc
+        yield {**env, "SDLC_E2E_CONFIG": AGENT_CONFIG, "SDLC_QA_API_URL": api_url, "SDLC_QA_WEB_URL": web_url}
 
 
 def _selected_status(report, root: Path, test: SelectedTest, returncode: int) -> Literal["passed", "failed", "not_found"]:
@@ -279,10 +246,7 @@ def run_selected_tests(
     name = f"hoc_selected_tests_{uuid4().hex}.json"
     report_path = root / "docs" / "sdlc-local" / name
     try:
-        spec = next((item for item in resolve_verification_stage_specs(policy)
-                     if item.stage_id == "browser_e2e"), None)
-        if spec is None:
-            raise ValueError("The pinned verification policy has no browser_e2e stage")
+        browser_tests = policy.profile.browser_tests
         npx = _npx(failure)
         with integration_e2e_session(root, store=store, run_id=run_id, verification_policy=policy) as scoped, \
                 (seed_session(root) if seed_session else nullcontext({})) as seed_env:
@@ -304,11 +268,11 @@ def run_selected_tests(
                         "--retries=0", "--pass-with-no-tests"]
                 try:
                     env = {**os.environ, **scoped, **seed_env}
-                    portable = path.name.endswith(".seed.spec.ts")
+                    portable = path.name.endswith(browser_tests.seed_suffix)
                     from ....verification.seed_spec import child_env, seed_spec_environment
                     with (seed_spec_environment(seed_env) if portable else nullcontext({})) as case:
                         result = run_bounded(
-                            argv, cwd=str(root), timeout=spec.timeout_seconds,
+                            argv, cwd=str(root), timeout=browser_tests.command.timeout,
                             env={**(child_env(env, case) if portable else env),
                                  "PLAYWRIGHT_JSON_OUTPUT_FILE": str(report_path)},
                         )
