@@ -82,7 +82,7 @@ function bindCreate(request, refresh) {
 
 const approvals = { requirement: "requirement_approval", design: "design_approval", plan: "implementation_plan_review", execution: "hoc_execution_review" };
 
-const intro = html`<h1>SDLC Harness</h1><p class="lead">Điều phối các agent đi từ use case tới mã đã kiểm thử. Chủ dự án duyệt ở cuối mỗi giai đoạn.</p>
+const intro = html`<h1>LA Harness</h1><p class="lead">Điều phối các agent đi từ use case tới mã đã kiểm thử. Chủ dự án duyệt ở cuối mỗi giai đoạn.</p>
   <ol class="track">${Object.entries(phaseNames).map(([phase, name], i) => html`<li><div><span class="track-number">${i + 1}</span><strong>${name}</strong>
     <span>${phaseGoals[phase]}</span><span class="track-owner">Chủ dự án ${checkpointLabel(approvals[phase])}</span></div></li>`)}</ol>`;
 
