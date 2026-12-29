@@ -96,7 +96,7 @@ def execution_story(rows):
         elif kind == "QaReview":
             bad = {verdict["sc"] for verdict in row["verdicts"] if verdict["verdict"] != "satisfied"}
             outcome("reviewer-" + testers.get(row["group"][0], "qa"), total=len(row["group"]), passed=len(row["group"]) - len(bad))
-        elif kind == "UxEvidenceRun":
+        elif kind == "UxEvidenceRun" and not row.get("kept_from"):
             check("ux_run", result=row["status"], tag=row.get("tag"))
         elif kind == "UxDossier":
             measured = check("ux_measure", found=row.get("ax"))

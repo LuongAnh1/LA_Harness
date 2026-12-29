@@ -485,6 +485,36 @@ def test_after_failure_repairs_ux_and_spends_one_budget_slot(make_su, failure):
     assert metrics["rounds"] == 1 and metrics["repairs"] == metrics["verification_repairs"] == 1
 
 
+@pytest.mark.parametrize("also_ui", [False, True])
+def test_a_repair_of_browser_specs_alone_keeps_the_images_of_the_same_app(make_su, also_ui):
+    # owner 2026-12-27: UC5's repair touched one browser spec and every journey was photographed again
+    spec = "tests/e2e/editor.spec.ts"
+
+    def worker(state, role, root, task, data):
+        if role != "ux" or "Repair feedback" not in task:
+            return None
+        early.WRITE(root, spec, "adapted\n")
+        if also_ui:
+            early.WRITE(root, FILE, "another UI\n")
+        files = f"{FILE}, {spec}"  # the rows cover the whole round, whose first turn changed the UI
+        return answers.fixes(*((ident, "fixed", files, "updated the spec") for ident in data["ax_ids"] + data["ux_ids"]))
+
+    rig = make_su(callback=worker, pipeline=["unit"])
+    late.advance(rig.ctx, "execution_review_pending")
+    assert commits(rig) == ["H-OC ux-0-round-1-repair-1", "H-OC ux-0-round-1"]
+    _, first, second = rows(rig, "UxEvidenceRun")
+    assert len(rig.measurements) == (3 if also_ui else 2)
+    head = early.GIT(rig.root, "rev-parse", "HEAD")
+    assert second["head"] == head and second.get("kept_from") == (None if also_ui else first["head"])
+    kept = json.loads((rig.ctx.store.repo_root / second["ref"]).read_bytes())
+    assert kept["head"] == head and kept["status"] == "passed"
+    # the full check still runs on the new commit, and the reviewer judges that commit
+    pipelines = [row for row in early.events(rig.ctx) if row["type"] == "PipelineFinished"]
+    assert pipelines[-1]["head"] == head and pipelines[-1]["status"] == "passed"
+    recheck, = rows(rig, "UxRecheck")
+    assert recheck["head"] == head and spec in {row["file"] for row in recheck["test_changes"]}
+
+
 def test_not_resolved_starts_a_paid_round_and_then_passes(make_su):
     rig = make_su(verdicts=["not_resolved"])
     late.advance(rig.ctx, "execution_review_pending")

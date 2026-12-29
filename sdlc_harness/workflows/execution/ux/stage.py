@@ -24,6 +24,7 @@ from ..engine import merge_queue as git
 from ....agents.execution.turn import locked_test_lines
 from ....agents.execution.qa import QA_CONFIG, QA_LOCAL, spec_for
 from ....agents.execution.ux import (
+    E2E_DIR,
     check_ux_files,
     fix_packet,
     left_open_lines,
@@ -126,10 +127,22 @@ class _UxStage:
         if git._clean_head(self.h) != head:
             raise _Stopped(f"H changed during SU evidence {step}")
         hoc_ux.label_shots(evidence, ctx.store.repo_root, tag)
-        path = directory / "evidence.json"
-        ctx.store._write_json(path, evidence)
+        return self._ux_evidence_record(step, evidence, head, tag=tag)
+
+    def _ux_evidence_record(self, step, evidence, head, *, tag, **fields):
+        path = self.dir / "ux" / step / "evidence.json"
+        self.ctx.store._write_json(path, evidence)
         return self._ux_event("UxEvidenceRun", step=step, head=head, status=evidence["status"], tag=tag,
-                              ref=ctx.store.relative(path)), evidence
+                              ref=self.ctx.store.relative(path), **fields), evidence
+
+    def _ux_evidence_kept(self, step, evidence, head, *, tag):
+        """The last images and measurements under a new head (owner 2026-12-27): the repair changed browser specs only,
+        so the app and its journeys are the same."""
+
+        previous = self._ux_step("UxEvidenceRun", step)
+        if previous:
+            return previous, self._ux_read(previous)
+        return self._ux_evidence_record(step, {**evidence, "head": head}, head, tag=tag, kept_from=evidence["head"])
 
     def _ux_view_path(self, step, document):
         ref = f"{QA_LOCAL}/ux/{step}/{document}"
@@ -259,6 +272,7 @@ class _UxStage:
                     checks=[shell_join(self.commands[stage]) for stage in ("typecheck", "unit")],
                     guidance=session["guidance"],
                     journeys=e2e_command(QA_CONFIG),
+                    browser_specs=e2e_command(),
                     acceptance=self._uses_sa,
                 )
                 if locks:
@@ -313,7 +327,11 @@ class _UxStage:
             start = head
             commit = self._ux_fix(turn, head, base, view, ax, findings, ac_web, web_package, feedback)
             head = commit["head"]
-            observed, after = self._ux_evidence(turn + "-after", packets_by_sc, head, tag="after")
+            same_app = all(file.startswith(E2E_DIR) for file in git._changed(self.h, start, head))
+            if attempt and after["status"] == "passed" and same_app:
+                observed, after = self._ux_evidence_kept(turn + "-after", after, head, tag="after")
+            else:
+                observed, after = self._ux_evidence(turn + "-after", packets_by_sc, head, tag="after")
             issues = [*after["issues"], *hoc_ux.journey_step_changes(before, after)]
             pipeline = self._pipeline(turn + "-pipeline") if after["status"] == "passed" and not issues else None
             verdicts = {}

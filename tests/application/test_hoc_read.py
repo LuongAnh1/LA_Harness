@@ -547,6 +547,8 @@ def test_progress_tells_the_execution_from_its_journal(ops):
             {"verdict": "resolved"}, {"verdict": "not_resolved"}]},
         {"type": "UxDossier", "agent_id": "integration", "ax": 2},
         {"type": "UxEvidenceRun", "agent_id": "integration", "status": "passed", "tag": "after"},
+        # Kept from the last commit: no journey ran, so the story tells of none.
+        {"type": "UxEvidenceRun", "agent_id": "integration", "status": "passed", "tag": "after", "kept_from": "abc"},
     ])
     calls = [("base", 2), ("reviewer-scope-base", 4), ("base", 5), ("qa-g1", 12), ("reviewer-qa-g1", 14), ("unknown", 15),
              ("reviewer-ux", 17), ("ux", 18), ("reviewer-ux", 19)]

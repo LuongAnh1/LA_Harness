@@ -61,6 +61,17 @@ _KINDS = (
 )
 
 
+def _test_data(acceptance) -> str:
+    # owner 2026-12-27: not knowing how the data is made, the reviewer had a page laid out for a 40-character test name,
+    # and ordinary names looked worse for it (UC5)
+    source = "" if acceptance else " The journey of a step (tests/qa/sc-<n>.qa.ts) shows how its values are built."
+    return ("People did not enter the data on these pages: the tests build it, and add long ids such as a uuid so that "
+            f"runs never collide.{source} So its wording, length and repetition say nothing about real use. Judge each "
+            "element with the values people normally enter, and judge its state (draft, published, error) from its "
+            "markers, its aria and the step title, never from words in that data. An unusual value matters only when "
+            "it makes content overlap, get cut off or become unusable.")
+
+
 def review_packet(view_md, *, web_url, ax, guidance, role="reviewer-ux", acceptance=False, changes=None) -> str:
     findings = _frame("UX findings", UX_FINDINGS_WITH_KIND if acceptance else UX_FINDINGS)
     outside = _frame("Outside web", OUTSIDE_WEB)
@@ -81,9 +92,7 @@ def review_packet(view_md, *, web_url, ax, guidance, role="reviewer-ux", accepta
         f"You may view the live dev app at {web_url} through the chrome-devtools MCP server and load the "
         "ui-ux-pro-max skill. Keep H read-only. Submit forms that change data only if needed to reach a state.",
         _guidance(guidance),
-        "Names, titles, descriptions and tag names with uuid suffixes (qa-author-<uuid>, sc1-draft-tag-<uuid>, "
-        "'Web draft') are generated test data. Judge an element's state (draft, published, error) from its markers, "
-        "its aria and the step title, never from words in that data.",
+        _test_data(acceptance),
         "The machine already decided these AX-n and will send them to ux: " + (", ".join(row["id"] for row in ax) or "none"),
         "Do not repeat them as UX-n. Give each UX-n a concrete problem and proposal. Use no severity. "
         "Number findings UX-1, UX-2 and so on, with Shot desktop or phone.",
@@ -111,7 +120,8 @@ def _finding_lines(findings):
             f"{row['problem']} Proposal: {row['proposal']}" for row in findings]
 
 
-def fix_packet(view_md, *, ax, findings, web_package, ac_web, web_url, checks, guidance, journeys, acceptance=False) -> str:
+def fix_packet(view_md, *, ax, findings, web_package, ac_web, web_url, checks, guidance, journeys, browser_specs,
+               acceptance=False) -> str:
     draft = answer_draft("ux")
     return "\n".join([
         "# Fix UX findings", "",
@@ -123,13 +133,13 @@ def fix_packet(view_md, *, ax, findings, web_package, ac_web, web_url, checks, g
         f"Fix every AX-n. For an AX-n or UX-n, you may edit any file of the web package `{web_package}`, "
         "including its unit tests, and the web parts of the tests named below. Edit nothing else.",
         "Fix or reject every UX-n with evidence. Reject a proposal that contradicts an AC's web text, the Design "
-        "or another page.",
+        "or another page, or that makes ordinary data look worse to suit an unusual test value.",
+        _test_data(acceptance),
         "Never change the texts and controls named by the AC web texts below.",
         # owner 2026-12-01: the agent that changes the UI also adapts the tests that pin its details (r4 SU epochs 4-5)
-        # owner 2026-12-27: the Harness runs tests/e2e; specs that clean up by SQL always failed in this read-only session
-        *(["The Harness runs the independent acceptance checks and the repository browser specs in tests/e2e after your "
-           "turn. Those specs are the only browser tests in your write scope; do not run them, because this session can "
-           "only read the database. List changed files in the fixed row."]
+        *(["The repository browser specs in tests/e2e are the only browser tests in your write scope. Before you answer, "
+           f"run those that cover the pages you changed: `{browser_specs}`. The Harness runs them all and the "
+           "independent acceptance checks after your turn. List changed files in the fixed row."]
           if acceptance else [
         "The QA journeys (tests/qa/sc-<n>.qa.ts) and the repository's browser specs (tests/e2e) check this UI. When "
         "your change moves a detail they assert that the AC does not require (exact text, role, selector, one of "
@@ -137,12 +147,11 @@ def fix_packet(view_md, *, ax, findings, web_package, ac_web, web_url, checks, g
         "In a journey, change only web steps: keep every qaStep with its AC refs, layer and title, in the same order. "
         "The Harness compares each journey's step list before and after your change and rejects any other change. "
         "Never edit api or data steps, imports, or tests/qa files other than sc-<n>.qa.ts.",
-        "Before you answer, run the journeys that cover the pages you changed against the live app of this session: "
-        f"`{journeys}`. They also measure every web step at both sizes, as the Harness does after your turn, and leave "
+        "Before you answer, run the tests that cover the pages you changed against the live app of this session. The "
+        f"browser specs come first, because they empty test-results: `{browser_specs}`. Then the journeys: "
+        f"`{journeys}`. These also measure every web step at both sizes, as the Harness does after your turn, and leave "
         "its images in test-results/hoc-qa. An output line that starts with AX is a problem to fix, also when your own "
-        "change caused it. The Harness runs the browser specs in tests/e2e after your turn; do not run them, because "
-        "this session can only read the database. List every changed test file in the fixed row of the finding it "
-        "belongs to."]),
+        "change caused it. List every changed test file in the fixed row of the finding it belongs to."]),
         "In every test you touch, adjust only expectations tied to the changed UI and preserve the strength of every "
         "check.",
         "", "### Web acceptance criteria",
@@ -178,6 +187,7 @@ def recheck_packet(pairs_md, *, fixes, findings, ax_before, ax_after, diff_stat,
         "Your earlier table does not carry over. Re-read the current evidence and judge each UX-n of this round.",
         f"Read `{pairs_md}` and open the labeled before/after images at both sizes with view_image. Read the changed web "
         "code as well: images do not show everything.",
+        _test_data(acceptance),
         "For a fixed row, use resolved, not_resolved or regressed. For a rejected row, use rejection_accepted "
         "or rejection_refused. Return each UX-n once. Give evidence for every verdict except resolved.",
         f"Add a UX findings table only for problems this fix introduced. Continue numbering at UX-{next_id} and "

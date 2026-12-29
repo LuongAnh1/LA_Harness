@@ -234,12 +234,13 @@ def test_ux_session_requires_an_app_page_and_cleans_up_on_error(session, monkeyp
     test_services = []
 
     @contextmanager
-    def readonly_role(where, admin):
-        test_services.append(("role", where, admin))
+    def database_role(where, admin, *, seed=False):
+        name = "writable" if seed else "readonly"
+        test_services.append((name, where, admin))
         try:
-            yield "postgresql://readonly@127.0.0.1:5432/conduit"
+            yield f"postgresql://{name}@127.0.0.1:5432/conduit"
         finally:
-            test_services.append(("role dropped", where, admin))
+            test_services.append((name + " dropped", where, admin))
 
     @contextmanager
     def control_server(where, admin, *, env, argv):
@@ -249,7 +250,8 @@ def test_ux_session_requires_an_app_page_and_cleans_up_on_error(session, monkeyp
         finally:
             test_services.append(("control stopped", where, admin))
 
-    monkeypatch.setattr(ux_runtime, "readonly_role", readonly_role)
+    monkeypatch.setattr(ux_runtime, "readonly_role", database_role)
+    monkeypatch.setattr(ux_runtime, "database_role", database_role)
     monkeypatch.setattr(ux_runtime, "control_server", control_server)
     cdp = f"http://127.0.0.1:{base + 1}"
     with pytest.raises(RuntimeError if opens_app else HarnessError) as error:
@@ -277,7 +279,9 @@ def test_ux_session_requires_an_app_page_and_cleans_up_on_error(session, monkeyp
                                 f"--allowedUrlPattern={web}/*", f"--allowedUrlPattern={api}/*")
             assert services["mcp"]("ux", tmp_path / "ux_mcp.log").args == mcp.args
             tests = services["test_env"]
-            assert tests["DATABASE_URL"] == tests["SDLC_QA_DATABASE_URL"] == "postgresql://readonly@127.0.0.1:5432/conduit"
+            # journeys only read; browser specs clean up by SQL in this session's fresh database (owner 2026-12-27)
+            assert tests["SDLC_QA_DATABASE_URL"] == "postgresql://readonly@127.0.0.1:5432/conduit"
+            assert tests["DATABASE_URL"] == "postgresql://writable@127.0.0.1:5432/conduit"
             assert (tests["SDLC_QA_WEB_URL"], tests["SDLC_QA_API_URL"]) == (web, api)
             assert tests["SDLC_QA_CONTROL_URL"] == "http://127.0.0.1:9" and tests["SDLC_E2E_CONFIG"] == e2e.AGENT_CONFIG
             assert tests.get("POSTGRES_PASSWORD", "") == ""  # never the admin credentials
@@ -305,9 +309,9 @@ def test_ux_session_requires_an_app_page_and_cleans_up_on_error(session, monkeyp
     for name in (ux_runtime.VITE_CONFIG, e2e._DEV_HOLD_CONFIG, e2e._DEV_HOLD_SPEC, e2e.AGENT_CONFIG):
         assert not (root / name).exists()
     admin = hold_env["DATABASE_URL"]
-    # the role and the control server end before the services (their ExitStack closes first)
-    assert test_services == [("role", root, admin), ("control", root, admin), ("control stopped", root, admin),
-                             ("role dropped", root, admin)]
+    # the roles and the control server end before the services (their ExitStack closes first)
+    assert test_services == [(name, root, admin) for name in (
+        "readonly", "writable", "control", "control stopped", "writable dropped", "readonly dropped")]
 
 
 @pytest.mark.parametrize("install", ["PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"])
