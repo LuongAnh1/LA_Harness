@@ -1,10 +1,10 @@
-# SDLC Harness
+# LA Harness
 
 **Turns a written use case into reviewed, tested code by orchestrating multiple coding agents through requirements, design, planning and execution, with a human approving each stage.**
 
 `Python` · `Codex CLI` · `Git worktrees` · `Docker` · `PostgreSQL` · `Playwright` · `pytest`
 
-Individual university project. I designed and built the orchestration engine, the HTTP API, the ops dashboard and the evaluation. AI coding assistants wrote part of the code; the commit history shows where.
+Individual university project. I designed and built the orchestration engine, the HTTP API, the ops dashboard and the evaluation. AI coding assistants wrote part of the code; the commit history shows where. The Python packages keep the project's original name, `sdlc_harness`.
 
 ![Ops dashboard: the run has stopped and is waiting for the owner to approve the design](assets/ops-approval.png)
 
@@ -14,13 +14,13 @@ Individual university project. I designed and built the orchestration engine, th
 
 A coding agent can write a feature from one prompt, but it also fills in unclear requirements silently, edits files it should not touch, and reviews its own work. Someone has to split the work, answer questions, check each step and recover when a run fails.
 
-SDLC Harness moves that coordination into software. The agents write; the harness decides what runs next, what each agent may change, and whether the result is accepted.
+LA Harness moves that coordination into software. The agents write; the harness decides what runs next, what each agent may change, and whether the result is accepted.
 
 ## Results
 
 I compared the harness with a developer guiding one agent through prepared step-by-step prompts. Both added the same feature, saving articles as drafts, to [Conduit](https://github.com/realworld-apps/realworld), a full-stack TypeScript app. Both started from the same commit, and the agents were not given the scoring tests.
 
-| | Guided step by step | SDLC Harness |
+| | Guided step by step | LA Harness |
 | --- | ---: | ---: |
 | Acceptance criteria met | 28 / 29 | **29 / 29** |
 | Known defects left in the final code (of 10) | 4 | **0** |
@@ -32,7 +32,7 @@ A single prompt with no guidance met 24 of 29. The harness left fewer defects bu
 
 ## How it works
 
-![Architecture of SDLC Harness](assets/architecture.png)
+![Architecture of LA Harness](assets/architecture.png)
 
 1. **Requirements.** One agent turns the use case into acceptance criteria and another reviews them. Open questions go to the owner in one batch.
 2. **Design.** The change is split into units, each listing its files, the criteria it serves and the units it depends on.
@@ -55,8 +55,8 @@ The owner approves the output of every stage. The harness never approves on its 
 The end-to-end test runs all four stages with fake agents. It needs only Python 3.12+ and Git, and takes about 30 seconds.
 
 ```bash
-git clone https://github.com/LuongAnh1/SDLC_Harness.git
-cd SDLC_Harness
+git clone https://github.com/LuongAnh1/LA_Harness.git
+cd LA_Harness
 python -m pip install "pytest>=7.4,<9"
 python -m pytest tests/workflows/test_fake_chain.py -q
 ```

@@ -1,22 +1,22 @@
-# SDLC Harness: tài liệu vận hành
+# LA Harness: tài liệu vận hành
 
 Giới thiệu ngắn về dự án nằm ở [README.md](README.md) (tiếng Anh). File này ghi chi tiết luồng, cấu hình, lệnh và trang ops.
 
-SDLC Harness là lớp **điều khiển workflow** trong đồ án Agent Harness hỗ trợ chuyển giao ngữ cảnh trong quy trình
+LA Harness là lớp **điều khiển workflow** trong đồ án Agent Harness hỗ trợ chuyển giao ngữ cảnh trong quy trình
 phát triển phần mềm. Harness nhận một use case, rồi đưa nó qua các bước Requirement → Design → Plan → Code. Ở mỗi
 bước, Harness giữ state, artifact, checkpoint của owner, và kiểm bằng máy mọi thứ quyết định được mà không cần hiểu
 nghĩa câu chữ. Phần việc viết, thiết kế và code do Codex CLI làm (worker).
 
 ```text
 Niko_Agent    = conversational control: Telegram, hiểu intent, đọc status, hỏi owner, báo kết quả
-SDLC_Harness  = workflow execution: state, artifact, checkpoint, gate máy, worktree, merge queue, số đo
+LA_Harness    = workflow execution: state, artifact, checkpoint, gate máy, worktree, merge queue, số đo
 Worker        = Codex CLI ở mọi phase
 Target repo   = repo sản phẩm mà run sửa, mỗi run có worktree riêng (hiện là SDLC_Target_Conduit)
 ```
 
-## Kiến trúc SDLC Harness
+## Kiến trúc LA Harness
 
-[![Sơ đồ kiến trúc SDLC Harness với worker Codex CLI, các lớp điều phối, chỉ dẫn, giới hạn, công cụ, kiểm tra và kho trạng thái](assets/SDLC_Harness_Kien_Truc.png)](assets/SDLC_Harness_Kien_Truc.png)
+[![Sơ đồ kiến trúc LA Harness với worker Codex CLI, các lớp điều phối, chỉ dẫn, giới hạn, công cụ, kiểm tra và kho trạng thái](assets/SDLC_Harness_Kien_Truc.png)](assets/SDLC_Harness_Kien_Truc.png)
 
 ## Một hệ: H-OC
 
@@ -102,7 +102,7 @@ adapter và test đã kiểm). `rerun-qa` mở một epoch SA mới. Tiến đ�
 ## Cấu trúc package
 
 ```text
-SDLC_Harness/
+LA_Harness/
 ├── sdlc_harness/                engine: state, phase, gate, điều khiển agent
 │   ├── core/                    lỗi, cấu hình, run_state, chạy lệnh con có giới hạn (process.py)
 │   ├── profiles/                profile repo đích (typescript_fullstack_v1), manifest, snapshot ghim vào run
