@@ -24,6 +24,7 @@ from typing import Literal, Protocol, TypedDict
 from uuid import uuid4
 
 from ....core.errors import HarnessError
+from ....core.files import retry_sharing
 from ....profiles.repo_profile import AppProcess, BrowserTests
 from ....verification.policy import VerificationStagePolicy
 from ....storage.runtime import RuntimeStore
@@ -127,7 +128,7 @@ def sandbox_browsers(runtime_root: Path) -> Path | None:
         if entry.is_dir() and entry.name.startswith(_BROWSER_PREFIXES) and not (target / entry.name).is_dir():
             temporary = target / f".{entry.name}.{uuid4().hex}"
             shutil.copytree(entry, temporary)
-            temporary.rename(target / entry.name)
+            retry_sharing(lambda: temporary.rename(target / entry.name))  # Defender may still be reading the copy
     return target
 
 

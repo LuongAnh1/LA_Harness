@@ -9,7 +9,9 @@ import json
 import os
 import re
 from pathlib import Path
+import shutil
 import subprocess
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -403,6 +405,24 @@ def test_sandbox_browsers_copies_the_needed_browsers_once(tmp_path, monkeypatch)
     (target / "ffmpeg-1013" / "marker.txt").write_text("kept", encoding="utf-8")
     e2e.sandbox_browsers(tmp_path / "runtime")
     assert (target / "ffmpeg-1013" / "marker.txt").read_text(encoding="utf-8") == "kept"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows refuses to rename a folder with an open file")
+def test_sandbox_browsers_waits_while_another_process_reads_the_copy(tmp_path, monkeypatch):
+    source = tmp_path / "ms-playwright" / "ffmpeg-1013"
+    source.mkdir(parents=True)
+    (source / "marker.txt").write_text("browser", encoding="utf-8")
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(source.parent))
+    copytree = shutil.copytree
+
+    def scanned(entry, temporary):  # the virus scanner opens the new files for a moment
+        copytree(entry, temporary)
+        threading.Timer(0.3, (temporary / "marker.txt").open("rb").close).start()
+
+    monkeypatch.setattr(shutil, "copytree", scanned)
+    target = e2e.sandbox_browsers(tmp_path / "runtime")
+    assert [path.name for path in target.iterdir()] == ["ffmpeg-1013"]
+    assert (target / "ffmpeg-1013" / "marker.txt").read_text(encoding="utf-8") == "browser"
 
 
 @pytest.mark.parametrize(("status", "code", "expected"), [
