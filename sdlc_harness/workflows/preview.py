@@ -22,7 +22,6 @@ from ..core.errors import HarnessError
 from ..core.files import retry_sharing
 from ..storage.locks import RuntimeActionLock
 from ..storage.runtime import RuntimeStore, utc_now_iso
-from ..verification.parallel_services import parallel_services_spec
 from ..verification.policy import verification_policy_for_state
 from ..verification.registry import resolve_verification_stage_specs
 from ..verification.runner import VerificationRunner, run_scoped_env
@@ -52,10 +51,7 @@ def run_preview(settings: Settings, store: RuntimeStore, state: dict[str, object
     status = directory / "status.json"
     left = json.loads(status.read_bytes()).get("scope") if status.is_file() else None
     policy = verification_policy_for_state(state, run_id=run_id)
-    stages = {item.stage_id: item for item in resolve_verification_stage_specs(policy, run_id=run_id)}
-    app = parallel_services_spec(policy.project_profile_id)
-    if app is None or not {"database_ready", "migrate_and_seed", "browser_e2e", "cleanup"} <= stages.keys():
-        raise HarnessError("preview_unavailable", "The run's profile has no recipe to serve the app.", run_id=run_id)
+    stages = {item.stage_id: item for item in resolve_verification_stage_specs(policy)}
     worktrees = AgentWorktrees(settings, run_id=run_id)
     root = worktrees.root(None)
     note = {"scope": left or _free_scope(run_id), "started_at": utc_now_iso(),
@@ -81,7 +77,7 @@ def run_preview(settings: Settings, store: RuntimeStore, state: dict[str, object
     with RuntimeActionLock(store.runtime_root / "locks" / f"preview-{run_id}.lock", run_id=run_id):
         failure = None
         try:
-            _serve(root, directory, run_id, policy, app, env, leftover=bool(left), step=step, run=run, stopped=stopped)
+            _serve(root, directory, run_id, policy, env, leftover=bool(left), step=step, run=run, stopped=stopped)
         except _FAILURES as exc:
             failure = exc
         step("stopping")
@@ -99,7 +95,7 @@ def run_preview(settings: Settings, store: RuntimeStore, state: dict[str, object
     raise HarnessError(code, message, run_id=run_id) from failure
 
 
-def _serve(root, directory, run_id, policy, app, env, *, leftover, step, run, stopped) -> None:
+def _serve(root, directory, run_id, policy, env, *, leftover, step, run, stopped) -> None:
     """Install, database, build, then hold the services; a stop request is honoured between the steps."""
 
     try:
@@ -122,13 +118,13 @@ def _serve(root, directory, run_id, policy, app, env, *, leftover, step, run, st
     step("build")
     with ExitStack() as stack:
         api_url, web_url, processes = start_app(
-            stack, root, app, name="the preview", env=env, database_url=env["DATABASE_URL"],
+            stack, root, policy.profile.app, name="the preview", env=env, database_url=env["DATABASE_URL"],
             ports=tuple(pick_ports(f"{run_id}:preview", 2)),
             out_dir=directory / "web", log_path=lambda kind: directory / f"{kind}.log",
         )
         step("ready", web_url=web_url, api_url=api_url)
         while not stopped():
             if any(process.poll() is not None for process in processes):
-                raise ValueError("The API or the web exited by itself (see preview/api.log and preview/web.log).")
+                raise ValueError("The API or the web exited by itself (see preview/*.log).")
             time.sleep(0.5)
         step("stopping")

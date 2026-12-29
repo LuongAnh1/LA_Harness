@@ -41,6 +41,7 @@ class GateResult:
     summary: str
     log_ref: str
     unit_statuses: dict[str, str] | None = None
+    unresolved: tuple[str, ...] = ()  # repo paths the selected unit file imports but could not load
 
 
 @dataclass(frozen=True)

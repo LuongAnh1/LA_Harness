@@ -1,10 +1,10 @@
 """Mở các bản ứng dụng riêng để nhiều nhóm QA chạy đồng thời.
 
 Mỗi nhóm dùng một bản database, API và web trên cổng riêng. Cách khởi động dịch vụ
-lấy từ profile của repo. `Copies` giữ thông tin kết nối cho từng vai.
+lấy từ mục `app` của hồ sơ repo. `Copies` giữ thông tin kết nối cho từng vai.
 
     `app_copies` → chuẩn bị database gốc → `pick_ports`
-        → `Copies.add` → `start_app` mở dịch vụ của nhóm → `_wait_up` đợi sẵn sàng
+        → `Copies.add` → `start_app` dựng web, `start_processes` mở dịch vụ → `_wait_up` đợi sẵn sàng
 
 Dịch vụ chưa sẵn sàng gây lỗi trước khi agent nhận môi trường. Context manager
 thu hồi tiến trình và các tài nguyên đã cấp khi kết thúc."""
@@ -25,7 +25,7 @@ from urllib.request import urlopen
 from uuid import uuid4
 
 from ....core.errors import HarnessError
-from ....verification.parallel_services import ParallelServicesSpec, parallel_services_spec
+from ....profiles.repo_profile import App, AppProcess, fill
 from ....verification.registry import resolve_verification_stage_specs
 from ....core.process import kill_process_tree, run_bounded
 from ....verification.runner import VerificationRunner, run_scoped_env
@@ -132,37 +132,41 @@ class Copies(dict):
         return self[name]
 
 
-def start_app(stack: ExitStack, root: Path, spec: ParallelServicesSpec, *, name: str, env: dict[str, str],
-              database_url: str, ports: tuple[int, int], out_dir: Path, log_path):
-    """Build the web against its own API, start both and wait until they answer; `stack` stops them.
-    Returns (api_url, web_url, processes). `log_path(kind)` names the log of "api" and "web"."""
+def start_processes(stack: ExitStack, root: Path, processes: tuple[AppProcess, ...], values: dict[str, str], *,
+                    env: dict[str, str], log_path) -> list[subprocess.Popen]:
+    """Start each process and wait until it answers before the next; `stack` stops them."""
 
-    api_port, web_port = ports
-    api_url, web_url = f"http://127.0.0.1:{api_port}", f"http://127.0.0.1:{web_port}"
-    stack.callback(shutil.rmtree, out_dir, True)
-    built = run_bounded(
-        [*_resolve(spec.web_build_argv[:1]), *(arg.format(out_dir=out_dir) for arg in spec.web_build_argv[1:])],
-        cwd=str(root / spec.web_cwd), timeout=300, env={**os.environ, **env, spec.web_api_env: api_url},
-    )
-    if built.returncode:
-        raise _failure(f"The web build for {name} failed: {(built.stderr or built.stdout or '')[-600:]}")
-    processes = []
-    for kind, argv, cwd, extra, url in (
-        ("api", spec.api_argv, spec.api_cwd, {spec.api_host_env: "127.0.0.1", spec.api_port_env: str(api_port),
-                                              spec.api_origin_env: web_url, spec.api_database_env: database_url},
-         api_url + spec.api_health_path),
-        ("web", spec.web_preview_argv, spec.web_cwd, {}, web_url),
-    ):
-        log = log_path(kind)
+    started = []
+    for item in processes:
+        log = log_path(item.name)
         log.parent.mkdir(parents=True, exist_ok=True)
         handle = stack.enter_context(log.open("wb"))
-        command = [*_resolve(argv[:1]), *(arg.format(port=web_port, out_dir=out_dir) for arg in argv[1:])]
-        process = subprocess.Popen(command, cwd=root / cwd, stdout=handle, stderr=subprocess.STDOUT,
-                                   env={**os.environ, **env, **extra})
+        process = subprocess.Popen(_resolve(tuple(fill(arg, values) for arg in item.run)), cwd=root / item.cwd,
+                                   stdout=handle, stderr=subprocess.STDOUT,
+                                   env={**os.environ, **env, **{key: fill(value, values) for key, value in item.env}})
         stack.callback(_stop, process)
-        _wait_up(url, process, log)
-        processes.append(process)
-    return api_url, web_url, processes
+        _wait_up(fill(item.ready, values), process, log)
+        started.append(process)
+    return started
+
+
+def start_app(stack: ExitStack, root: Path, app: App, *, name: str, env: dict[str, str],
+              database_url: str, ports: tuple[int, int], out_dir: Path, log_path):
+    """Build the web against its own API, start the app and wait until it answers; `stack` stops it.
+    Returns (api_url, web_url, processes). `log_path(name)` names the log of each process of the profile."""
+
+    values = app.values(api_port=ports[0], web_port=ports[1], database_url=database_url, out_dir=out_dir)
+    stack.callback(shutil.rmtree, out_dir, True)
+    if app.build:
+        built = run_bounded(
+            _resolve(tuple(fill(arg, values) for arg in app.build.run)), cwd=str(root / app.build.cwd),
+            timeout=app.build.timeout,
+            env={**os.environ, **env, **{key: fill(value, values) for key, value in app.build.env}},
+        )
+        if built.returncode:
+            raise _failure(f"The web build for {name} failed: {(built.stderr or built.stdout or '')[-600:]}")
+    processes = start_processes(stack, root, app.processes, values, env=env, log_path=log_path)
+    return values["api_url"], values["web_url"], processes
 
 
 @contextmanager
@@ -171,10 +175,7 @@ def app_copies(root: Path, roles: list[str], *, store, run_id: str, verification
     another. A copy is made from the run's database, which must have no other connection then (the copy SQL ends
     them), so no service may run on the main database during the session."""
 
-    spec: ParallelServicesSpec | None = parallel_services_spec(verification_policy.project_profile_id)
-    if spec is None:
-        raise _failure(f"Profile {verification_policy.project_profile_id} has no parallel services recipe")
-    e2e = next(item for item in resolve_verification_stage_specs(verification_policy, run_id=run_id)
+    e2e = next(item for item in resolve_verification_stage_specs(verification_policy)
                if item.stage_id == "browser_e2e")
     scoped = {**dict(e2e.fixed_env), **run_scoped_env(run_id)}
     admin = scoped["DATABASE_URL"]
@@ -201,7 +202,7 @@ def app_copies(root: Path, roles: list[str], *, store, run_id: str, verification
             api_port, web_port = pick_ports(run_id, 2, free=lambda port: port not in used and _port_free(port))
             used.update((api_port, web_port))
             api_url, web_url, _ = start_app(
-                stack, root, spec, name=role, env=scoped, database_url=copy_admin, ports=(api_port, web_port),
+                stack, root, verification_policy.profile.app, name=role, env=scoped, database_url=copy_admin, ports=(api_port, web_port),
                 out_dir=root / "test-results" / f"hoc-qa-web-{role}",
                 log_path=lambda kind: store.artifact_path(run_id, f"hoc_qa_copy_{role}_{kind}_{uuid4().hex}.log"),
             )

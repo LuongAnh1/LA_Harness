@@ -154,7 +154,7 @@ def fresh_run_database(root: Path, *, run_id: str, verification_policy: Verifica
     )
     if ready.status != "passed":
         raise HarnessError("hoc_e2e_session_failed", f"Starting the run database failed: {ready.reason}", run_id=run_id)
-    e2e = next((item for item in resolve_verification_stage_specs(verification_policy, run_id=run_id)
+    e2e = next((item for item in resolve_verification_stage_specs(verification_policy)
                 if item.stage_id == "browser_e2e"), None)
     if e2e is None:
         raise HarnessError("hoc_e2e_session_failed", "The pinned verification policy names no browser_e2e stage.",
@@ -186,7 +186,7 @@ def integration_e2e_session(
     if prepared.status != "passed":
         raise failure(f"Preparing the database and web build failed: {prepared.reason} ({store.relative(prepared_log)})")
 
-    spec = next(item for item in resolve_verification_stage_specs(verification_policy, run_id=run_id)
+    spec = next(item for item in resolve_verification_stage_specs(verification_policy)
                 if item.stage_id == "browser_e2e")
     browsers = sandbox_browsers(store.runtime_root)
     hold_config, hold_spec, config_text = _HOLD_CONFIG, _HOLD_SPEC, _HOLD_CONFIG_TEXT
@@ -279,7 +279,7 @@ def run_selected_tests(
     name = f"hoc_selected_tests_{uuid4().hex}.json"
     report_path = root / "docs" / "sdlc-local" / name
     try:
-        spec = next((item for item in resolve_verification_stage_specs(policy, run_id=run_id)
+        spec = next((item for item in resolve_verification_stage_specs(policy)
                      if item.stage_id == "browser_e2e"), None)
         if spec is None:
             raise ValueError("The pinned verification policy has no browser_e2e stage")

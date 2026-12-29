@@ -66,7 +66,7 @@ class _Turns:
     """Gọi agent, kiểm phạm vi và ghi nhận kết quả lượt."""
 
     def _db_package(self) -> tuple[list[str], str | None]:
-        specs = resolve_verification_preparation_specs(self.ctx.verification_policy, run_id=self.ctx.run_id)
+        specs = resolve_verification_preparation_specs(self.ctx.verification_policy)
         trigger = next((spec.trigger_path for spec in specs if spec.preparation_id == "generated_source_setup"), None)
         if trigger is None:
             return [], None

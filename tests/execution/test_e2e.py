@@ -15,8 +15,8 @@ from types import SimpleNamespace
 import pytest
 
 from sdlc_harness.core.errors import HarnessError
-from sdlc_harness.verification.policy import build_verification_stage_policy
-from sdlc_harness.profiles import get_project_profile
+from sdlc_harness.verification.policy import VerificationStagePolicy
+from sdlc_harness.profiles import get_repo_profile
 from sdlc_harness.storage.runtime import RuntimeStore
 from sdlc_harness.workflows.execution.engine import e2e as e2e
 from sdlc_harness.workflows.execution.qa import copies as hoc_qa_copies
@@ -26,7 +26,7 @@ from sdlc_harness.workflows.execution.agent_tools.seed_tool import _case_server
 from sdlc_harness.verification.seed_spec import child_env, run as run_seed_spec, seed_spec_environment
 
 RUN = "run_20261128_120000_00000003"
-POLICY = build_verification_stage_policy(project=get_project_profile("typescript_fullstack_v1"))
+POLICY = VerificationStagePolicy(get_repo_profile("typescript_fullstack_v1"))
 
 
 def test_portable_seed_spec_has_its_own_api_and_role_and_releases_failed_case():

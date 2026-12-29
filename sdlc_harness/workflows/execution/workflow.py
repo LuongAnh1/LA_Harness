@@ -42,7 +42,6 @@ from .agent_tools.seed_tool import seed_test_session
 from .qa.runtime import calibrate_browser, qa_group_session, qa_session
 from .ux.dossier import web_package
 from .ux.runtime import acceptance_browser, ux_session
-from ...verification.parallel_services import parallel_services_spec
 from ..graph import node_for
 from .flow import run_hoc_execution
 from .engine.journal import append_resumed, extend_integration_budget, last_review, rerun_last_review, resume_after_stop
@@ -736,7 +735,7 @@ class HocExecutionWorkflow:
         web_roots = ((state.get("profile_snapshot") or {}).get("resolved_component_roots") or {}).get("web", ())
         ux_web_package = web_package(facts.get("package_dirs", ()), web_roots)
         seed_session = None
-        if parallel_services_spec(policy.project_profile_id) and seed_argv(policy, run_id=run_id):
+        if seed_argv(policy):
             seed_session = partial(seed_test_session, store=self.store, run_id=run_id, verification_policy=policy)
         return HocExecutionContext(
             settings=self.settings, store=self.store, run_id=run_id, plan=plan, mode=config["mode"],
@@ -770,8 +769,7 @@ class HocExecutionWorkflow:
             requirement_trace=requirement, design_trace=design,
             qa_session=partial(qa_session, store=self.store, run_id=run_id, verification_policy=policy),
             qa_group_session=partial(qa_group_session, store=self.store, run_id=run_id, verification_policy=policy)
-            if (config.get("qa_copies", self.settings.hoc_qa_copies) or _uses_sa(state)) and parallel_services_spec(policy.project_profile_id)
-            else None,
+            if config.get("qa_copies", self.settings.hoc_qa_copies) or _uses_sa(state) else None,
             ux_web_package=ux_web_package,
             ux_session=partial(ux_session, store=self.store, run_id=run_id, verification_policy=policy,
                                web_package=ux_web_package) if ux_web_package is not None else None,

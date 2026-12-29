@@ -26,7 +26,7 @@ from sdlc_harness.cli import build_parser, command_from_args
 from sdlc_harness.workers.answers import LlmCompletion
 from sdlc_harness.workers.codex import CodexTurn
 from sdlc_harness.workflows.retirement import CURRENT_CONTRACT_PINS
-from sdlc_harness.profiles import build_profile_snapshot
+from sdlc_harness.profiles import build_profile_snapshot, get_repo_profile
 from sdlc_harness.storage import RuntimeStore
 from sdlc_harness.workflows.acceptance import lane as lane
 from sdlc_harness.workflows.design import flow as design
@@ -240,7 +240,7 @@ def test_collect_baseline_facts_uses_pinned_tree_and_seeded_database_without_api
     settings = SimpleNamespace(target_repo_path=tmp_path / "canonical")
     snapshot = SimpleNamespace(base_sha=base_sha, project_profile_id="typescript_fullstack_v1",
                                resolved_component_roots=(("api", ("api",)), ("web", ("web",))))
-    policy = SimpleNamespace(project_profile_id=snapshot.project_profile_id)
+    policy = SimpleNamespace(profile=get_repo_profile(snapshot.project_profile_id))
     for directory, name, text in (("api", "router.ts", "router.get('/articles', handler);"),
                                   ("web", "routes.tsx", "const route = <Route path='/login' />;")):
         (tmp_path / directory).mkdir()

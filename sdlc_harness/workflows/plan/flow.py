@@ -25,6 +25,7 @@ from ...core.errors import HarnessError
 from ...workers.answers import LlmCompletion
 from ...workers.phase import phase_worker
 from ...workers.step_review import ReviewableLlmClient
+from ...profiles import RepoProfile
 from ...repo_context.plan_facts import RepoFacts, repo_facts_for_profile
 from ...storage.runtime import RuntimeStore
 from ..manifest import pinned_prompt, write_phase_manifest
@@ -55,14 +56,14 @@ def run_plan_graph(
     design_trace: dict[str, object],
     design_markdown: str,
     requirement_trace: dict[str, object],
-    project_profile_id: str,
+    repo_profile: RepoProfile,
     k: int,
     step_review: dict[str, object],
     phase_worker_config: dict[str, str] | None = None,
 ) -> PlanGraphResult:
     flow = _PlanFlow(
         settings=settings, store=store, run_id=run_id, design_trace=design_trace,
-        design_markdown=design_markdown, requirement_trace=requirement_trace, project_profile_id=project_profile_id,
+        design_markdown=design_markdown, requirement_trace=requirement_trace, repo_profile=repo_profile,
         k=k, step_review=step_review, phase_worker_config=phase_worker_config,
     )
     write_phase_manifest(store, settings, run_id, "plan", models=phase_worker_config or {},
@@ -80,7 +81,7 @@ class _PlanFlow:
         design_trace: dict[str, object],
         design_markdown: str,
         requirement_trace: dict[str, object],
-        project_profile_id: str,
+        repo_profile: RepoProfile,
         k: int,
         step_review: dict[str, object],
         phase_worker_config: dict[str, str] | None,
@@ -92,7 +93,7 @@ class _PlanFlow:
         self.design_markdown = design_markdown
         self.requirement_trace = requirement_trace
         self.requirement = pp.requirement_items(requirement_trace)
-        self.project_profile_id = project_profile_id
+        self.repo_profile = repo_profile
         self.k = k
         self.record_path = store.artifact_path(run_id, FLOW_RECORD)
         self.record = self._read_record()
@@ -185,7 +186,7 @@ class _PlanFlow:
             facts = repo_facts_for_profile(
                 self.worker.worktree(),
                 {str(unit["id"]): list(unit.get("files") or []) for unit in self.trace.get("units") or []},
-                project_profile_id=self.project_profile_id,
+                profile=self.repo_profile,
             )
             self.record["facts_artifact"] = self._archive(FACTS_ARTIFACT, json.dumps(facts.to_dict(), indent=2) + "\n")
             self._write_record()

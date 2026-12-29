@@ -200,7 +200,7 @@ def isolated_env(env):
 
 @contextmanager
 def qa_session(root, *, store, run_id, verification_policy):
-    argv = seed_argv(verification_policy, run_id=run_id) if verification_policy is not None else None
+    argv = seed_argv(verification_policy) if verification_policy is not None else None
     # fresh_database: QA sessions and evidence runs see migrations, the seed and their own journeys only (2026-11-30)
     with integration_e2e_session(root, store=store, run_id=run_id, verification_policy=verification_policy,
                                  artifact_prefix="hoc_qa", fresh_database=True) as env, \
@@ -219,7 +219,7 @@ def qa_group_session(root, roles, *, store, run_id, verification_policy, browser
 
     from .copies import Copies, app_copies  # imports this module
 
-    argv = seed_argv(verification_policy, run_id=run_id) if verification_policy is not None else None
+    argv = seed_argv(verification_policy) if verification_policy is not None else None
     with app_copies(root, roles, store=store, run_id=run_id, verification_policy=verification_policy) as copies, \
             staged_qa_files(root), ExitStack() as roles_stack:
         def env_for(name):

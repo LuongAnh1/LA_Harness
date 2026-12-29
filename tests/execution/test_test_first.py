@@ -45,7 +45,8 @@ def rig(workspace, *, tasks=("G-1",), mode="a", behavior=None, enabled=True, sta
                 assert (root / unit_file).is_file()
                 verdict = status(root, unit_file) if status else "failed"
                 summary = "Cannot find module './a.js' imported from src/a.test.ts" if verdict == "load_error" else verdict
-                return GateResult(verdict == "passed", "unit", summary, f"red-{unit_file}.json", {unit_file: verdict})
+                return GateResult(verdict == "passed", "unit", summary, f"red-{unit_file}.json", {unit_file: verdict},
+                                  ("src/a.js",) if verdict == "load_error" else ())
             for path in required_green_unit_files:
                 assert (root / path).is_file() and (root / path.replace(".test.ts", ".ts")).is_file()
             return GateResult(True, "unit", "passed", "green.json")

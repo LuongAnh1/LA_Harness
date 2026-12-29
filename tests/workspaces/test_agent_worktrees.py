@@ -17,11 +17,10 @@ import pytest
 
 from sdlc_harness.workflows.execution.engine.merge_queue import attributes_content
 from sdlc_harness.core.errors import HarnessError
-from sdlc_harness.verification.policy import build_verification_stage_policy
-from sdlc_harness.profiles import get_project_profile
-from sdlc_harness.verification.policy import BROWSER_STAGE_POLICY_VERSION, build_verification_stage_policy_version
+from sdlc_harness.profiles import get_project_profile, get_repo_profile
+from sdlc_harness.verification.policy import VerificationStagePolicy
 from sdlc_harness.storage.runtime import RuntimeStore
-from sdlc_harness.verification import runner as verification
+from sdlc_harness.verification import runner as verification, unit_report
 from sdlc_harness.workflows.execution.engine import merge_gate
 from sdlc_harness.workflows.execution.engine.merge_gate import make_merge_gate
 from sdlc_harness.workspaces.agent_worktrees import AgentWorktrees
@@ -248,7 +247,7 @@ def test_prepare_reuses_runner_fingerprints_for_dependencies_and_generated_sourc
 
     monkeypatch.setattr(verification.shutil, "which", lambda tool, **options: f"fake-{tool}")
     monkeypatch.setattr(verification, "run_bounded", run)
-    policy = build_verification_stage_policy(project=PROJECT)
+    policy = VerificationStagePolicy(get_repo_profile("typescript_fullstack_v1"))
     assert [item.stage_id for item in worktrees.prepare(
         1, verification_policy=policy, preparation_ids=("dependency_setup",),
     )] == ["dependency_setup"]
@@ -280,8 +279,7 @@ def fake_unit_report(argv, root, files):
 
 @pytest.mark.parametrize("extras", [(), ("migrate_and_seed", "database_ready")])
 def test_gate_uses_only_pinned_stages_and_stores_the_log(tmp_path, monkeypatch, extras):
-    # This pinned policy contains probe/capture stages with extra prerequisites the merge gate never selects.
-    policy = build_verification_stage_policy_version(project=PROJECT, policy_version=BROWSER_STAGE_POLICY_VERSION)
+    policy = VerificationStagePolicy(get_repo_profile("typescript_fullstack_v1"))
     store = RuntimeStore(repo_root=tmp_path, runtime_root=tmp_path / "runtime")
     root = tmp_path / "gate root"
     scripts = {script: "from profile" for script in ("typecheck", "test:unit", "db:up", "db:migrate", "db:seed")}
@@ -312,7 +310,7 @@ def test_gate_uses_only_pinned_stages_and_stores_the_log(tmp_path, monkeypatch, 
 
 def test_gate_reports_failed_stage_and_rejects_unapproved_extras(tmp_path, monkeypatch):
     store = RuntimeStore(repo_root=tmp_path, runtime_root=tmp_path / "runtime")
-    policy = build_verification_stage_policy(project=PROJECT)
+    policy = VerificationStagePolicy(get_repo_profile("typescript_fullstack_v1"))
     write(tmp_path, "package.json", json.dumps({"scripts": {"typecheck": "fake", "test:unit": "fake"}}))
 
     def run(argv, **options):
@@ -332,7 +330,7 @@ def test_gate_reports_failed_stage_and_rejects_unapproved_extras(tmp_path, monke
 @pytest.mark.parametrize("passed", [True, False])
 def test_typecheck_only_gate_keeps_the_compiler_log_without_running_unit(tmp_path, monkeypatch, passed):
     store = RuntimeStore(repo_root=tmp_path, runtime_root=tmp_path / "runtime")
-    policy = build_verification_stage_policy_version(project=PROJECT, policy_version=BROWSER_STAGE_POLICY_VERSION)
+    policy = VerificationStagePolicy(get_repo_profile("typescript_fullstack_v1"))
     write(tmp_path, "package.json", json.dumps({"scripts": {"typecheck": "fake"}}))
 
     def run(argv, **options):
@@ -349,7 +347,7 @@ def test_typecheck_only_gate_keeps_the_compiler_log_without_running_unit(tmp_pat
 
 
 def test_gate_lock_is_shared_by_different_gate_instances(tmp_path, monkeypatch):
-    policy = build_verification_stage_policy(project=PROJECT)
+    policy = VerificationStagePolicy(get_repo_profile("typescript_fullstack_v1"))
     store = RuntimeStore(repo_root=tmp_path, runtime_root=tmp_path / "runtime")
     first_entered, second_started, second_entered, release = (threading.Event() for _ in range(4))
     first_root, second_root = tmp_path / "a", tmp_path / "b"
@@ -398,7 +396,7 @@ def test_gate_lock_is_shared_by_different_gate_instances(tmp_path, monkeypatch):
     ("required_missing", "passed", False),
 ])
 def test_unit_report_gate_distinguishes_expected_and_unexpected_failures(tmp_path, monkeypatch, scope, status, ok):
-    policy = build_verification_stage_policy(project=PROJECT)
+    policy = VerificationStagePolicy(get_repo_profile("typescript_fullstack_v1"))
     store = RuntimeStore(repo_root=tmp_path, runtime_root=tmp_path / "runtime")
     file = "src/finding.test.ts"
     write(tmp_path, "package.json", json.dumps({"scripts": {"typecheck": "fake", "test:unit": "fake"}}))
@@ -443,7 +441,7 @@ def test_unit_report_gate_distinguishes_expected_and_unexpected_failures(tmp_pat
 
 def test_unit_gate_without_result_report_uses_exit_code(tmp_path, monkeypatch):
     store = RuntimeStore(repo_root=tmp_path, runtime_root=tmp_path / "runtime")
-    policy = build_verification_stage_policy(project=PROJECT)
+    policy = VerificationStagePolicy(get_repo_profile("typescript_fullstack_v1"))
     specs = merge_gate.resolve_verification_stage_specs
 
     def without_report(*args, **kwargs):
@@ -468,7 +466,7 @@ def test_unit_gate_without_result_report_uses_exit_code(tmp_path, monkeypatch):
     ({"assertionResults": []}, "\x1b[31mTransform failed with 1 error: [PARSE_ERROR]\x1b[0m"),
 ])
 def test_selected_unit_gate_reports_load_error_but_whole_suite_rejects_it(tmp_path, monkeypatch, assertions, message):
-    policy = build_verification_stage_policy(project=PROJECT)
+    policy = VerificationStagePolicy(get_repo_profile("typescript_fullstack_v1"))
     store = RuntimeStore(repo_root=tmp_path, runtime_root=tmp_path / "runtime")
     path = "src/probe.test.ts"
     write(tmp_path, "package.json", json.dumps({"scripts": {"typecheck": "fake", "test:unit": "fake"}}))
@@ -500,7 +498,7 @@ def test_selected_unit_gate_reports_load_error_but_whole_suite_rejects_it(tmp_pa
         rejected = make_merge_gate(**args, **options)(tmp_path)
         assert not rejected.ok and rejected.stage == "unit"
         assert rejected.unit_statuses is None
-        assert "Invalid Vitest unit report" in rejected.summary
+        assert "Invalid unit report" in rejected.summary
 
 
 @pytest.mark.parametrize(("message", "new_file", "expected"), [
@@ -508,6 +506,7 @@ def test_selected_unit_gate_reports_load_error_but_whole_suite_rejects_it(tmp_pa
     ("\x1b[31mCannot find module './draftFilter.ts'\x1b[0m", "src/draftFilter.ts", True),
     ("Cannot find module '../filters' imported from /repo/src/probe.test.ts", "filters/index.tsx", True),
     ("Cannot find module '../filter.jsx'", "filter.jsx", True),
+    ("Cannot find module './..'", "index.ts", True),
     ("Cannot find module './draftFilter'", "src/draftFilter.js", True),
     ("Cannot find module './draftFilter'", "src/existing.ts", False),
     ("Cannot find module './draftFilter.js'", "src/draftFilter.ts", True),
@@ -522,7 +521,17 @@ def test_selected_unit_gate_reports_load_error_but_whole_suite_rejects_it(tmp_pa
     ("Error text: Cannot find module './draftFilter'", "src/draftFilter.ts", False),
 ])
 def test_missing_new_module_only_matches_relative_imports_of_design_files(message, new_file, expected):
-    assert verification.missing_new_module(message, "src/probe.test.ts", {new_file}) is expected
+    unresolved = unit_report._vitest_unresolved(message, "src/probe.test.ts")
+    assert unit_report.missing_new_module(unresolved, {new_file}) is expected
+
+
+def test_malformed_vitest_assertions_are_not_a_load_error(tmp_path):
+    report = tmp_path / "report.json"
+    report.write_text(json.dumps({"success": False, "numFailedTests": 0, "testResults": [
+        {"name": "src/a.test.ts", "status": "failed", "message": "sum is wrong", "assertionResults": {}},
+    ]}), encoding="utf-8")
+    with pytest.raises(ValueError):
+        unit_report.read_unit_report("vitest", report, tmp_path.resolve(), 1, unit_file="src/a.test.ts")
 
 
 def test_vitest_describe_suites_are_not_test_files(tmp_path):
@@ -542,4 +551,4 @@ def test_vitest_describe_suites_are_not_test_files(tmp_path):
             "assertionResults": [{"fullName": name, "status": status} for name, status in assertions],
         }],
     }), encoding="utf-8")
-    assert verification._vitest_unit_results(report, root.resolve(), 1) == {file: assertions}
+    assert unit_report.read_unit_report("vitest", report, root.resolve(), 1).tests == {file: assertions}

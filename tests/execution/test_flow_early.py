@@ -15,7 +15,8 @@ import pytest
 from sdlc_harness.workflows.execution.engine.merge_queue import GateResult
 from sdlc_harness.workers.answers import LlmCompletion
 from sdlc_harness.workers.codex import CodexTurn
-from sdlc_harness.verification.policy import build_verification_stage_policy
+from sdlc_harness.profiles import get_repo_profile
+from sdlc_harness.verification.policy import VerificationStagePolicy
 from sdlc_harness.workflows.execution import flow, wave
 from sdlc_harness.workflows.execution.engine import journal, shared, turns
 from sdlc_harness.workflows.execution.qa import stage as qa_stage
@@ -108,7 +109,7 @@ def context(workspace, *, mode="b", callback=None, gate=None, approved=None, pau
         settings=worktrees.manager.settings, store=worktrees.manager.store, run_id=fixtures.RUN,
         plan=approved or plan(), mode=mode, requirement_markdown="# Requirement", design_markdown="# Design",
         known_ids={"R-1", "D-1"}, barrels={fixtures.BARREL},
-        verification_policy=build_verification_stage_policy(project=fixtures.PROJECT),
+        verification_policy=VerificationStagePolicy(get_repo_profile("typescript_fullstack_v1")),
         worker=Worker(callback), worktrees=worktrees,
         gate_factory=gate or (lambda **options: lambda root: GREEN), pause_after_base=pause,
     )

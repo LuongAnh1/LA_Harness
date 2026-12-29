@@ -1,39 +1,20 @@
-"""Ánh xạ các mã bước kiểm chứng đã ghim sang lệnh thực thi đã được duyệt.
+"""Đổi hồ sơ repo của run thành các bước chuẩn bị và bước kiểm chứng mà bộ chạy thực hiện.
 
-Profile khai báo mã bước ổn định. Bộ chạy tra tại đây để lấy lệnh, đối số, thư mục,
-môi trường và thời hạn. Chỉ Harness cấp các giá trị này. Nếu thứ tự bước trong
-chính sách đã ghim khác danh mục đã duyệt, bộ tra cứu báo lỗi.
+Hồ sơ cho lệnh, thư mục, biến riêng và thời hạn. Tên bước, thứ tự, bước nào dùng database của run và bước nào luôn
+chạy là của Harness, giống nhau cho mọi repo.
 
-    `resolve_verification_stage_specs` → `VerificationStageSpec` theo thứ tự của chính sách
-    `resolve_verification_preparation_specs` → `VerificationPreparationSpec` cho bước chuẩn bị
+    `resolve_verification_stage_specs` → `VerificationStageSpec` theo thứ tự `RepoProfile.stage_ids`
+    `resolve_verification_preparation_specs` → `VerificationPreparationSpec` cho cài đặt và sinh mã
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
-from typing import Literal
+from dataclasses import dataclass
 
-from ..core.errors import HarnessError
-from .policy import (
-    BROWSER_STAGE_POLICY_VERSION,
-    DEVELOPER_INTENT_STAGE_OWNER,
-    RUNTIME_CLOSURE_STAGE_POLICY_VERSION,
-    VERIFICATION_STAGE_POLICY_VERSION,
-    VerificationStagePolicy,
-)
+from ..profiles.repo_profile import Command, Preparation, UnitTests
+from .policy import VerificationStagePolicy
 
 
-DEFAULT_STAGE_TIMEOUT_SECONDS = 120
-# The only spec the runtime_probe stage runs; Harness renders it from the approved closure contract.
-RUNTIME_PROBE_SPEC_PATH = "tests/e2e/runtime-closure.probe.spec.ts"
-# The only spec the browser_capture stage runs; Harness renders it from typed journey views.
-BROWSER_CAPTURE_SPEC_PATH = "tests/e2e/sdlc-browser-capture.spec.ts"
-# Where repository_e2e finds the repository's own Playwright specs (profile playwright.config `testDir`).
-_SUPPORTED_POLICY_VERSIONS = {
-    VERIFICATION_STAGE_POLICY_VERSION,
-    RUNTIME_CLOSURE_STAGE_POLICY_VERSION,
-    BROWSER_STAGE_POLICY_VERSION,
-}
 PROFILED_ENV_ALLOWLIST = (
     "PATH",
     "PATHEXT",
@@ -58,39 +39,17 @@ PROFILED_FIXED_ENV = (
 
 @dataclass(frozen=True)
 class VerificationStageSpec:
-    """Cấu hình thực thi bất biến của một stage đã được review trong code."""
+    """Cấu hình thực thi bất biến của một stage."""
 
     stage_id: str
     argv: tuple[str, ...]
     cwd: str
-    inherited_env_keys: tuple[str, ...]
     fixed_env: tuple[tuple[str, str], ...]
     timeout_seconds: int
-    required_package_script: str
-    required_test_framework: str
-    machine_reporter_args: tuple[str, ...]
     additional_argv: tuple[tuple[str, ...], ...] = ()
-    required_package_scripts: tuple[str, ...] = ()
+    run_scoped: bool = False  # sees the run's database
     always_run: bool = False
-    developer_selectable: bool = True
-    report_kind: str = ""
-    report_path: str = ""
-    result_report: tuple[Literal["vitest_json"], tuple[str, ...]] | None = None
-
-    def evidence(self) -> dict[str, object]:
-        return {
-            "stage_id": self.stage_id,
-            "argv": list(self.argv),
-            "cwd": self.cwd,
-            "timeout_seconds": self.timeout_seconds,
-            "required_test_framework": self.required_test_framework,
-            "machine_reporter_args": list(self.machine_reporter_args),
-            "additional_argv": [list(item) for item in self.additional_argv],
-            "always_run": self.always_run,
-            "developer_selectable": self.developer_selectable,
-            "report_kind": self.report_kind,
-            **({"result_report": [self.result_report[0], list(self.result_report[1])]} if self.result_report else {}),
-        }
+    result_report: UnitTests | None = None
 
 
 @dataclass(frozen=True)
@@ -100,287 +59,50 @@ class VerificationPreparationSpec:
     preparation_id: str
     argv: tuple[str, ...]
     cwd: str
-    inherited_env_keys: tuple[str, ...]
     fixed_env: tuple[tuple[str, str], ...]
     timeout_seconds: int
     trigger_path: str
     fingerprint_paths: tuple[str, ...]
     success_marker_path: str
 
-    def evidence(self) -> dict[str, object]:
-        return {
-            "preparation_id": self.preparation_id,
-            "argv": list(self.argv),
-            "cwd": self.cwd,
-            "timeout_seconds": self.timeout_seconds,
-            "trigger_path": self.trigger_path,
-            "fingerprint_paths": list(self.fingerprint_paths),
-            "success_marker_path": self.success_marker_path,
-        }
+
+def _command_fields(command: Command) -> dict[str, object]:
+    return {"argv": command.run, "cwd": command.cwd, "fixed_env": (*PROFILED_FIXED_ENV, *command.env),
+            "timeout_seconds": command.timeout}
 
 
-_TYPESCRIPT_FULLSTACK_V1_PREPARATIONS = (
-    VerificationPreparationSpec(
-        preparation_id="dependency_setup",
-        argv=("npm", "ci"),
-        cwd=".",
-        inherited_env_keys=PROFILED_ENV_ALLOWLIST,
-        fixed_env=PROFILED_FIXED_ENV,
-        timeout_seconds=300,
-        trigger_path="package-lock.json",
-        fingerprint_paths=("package-lock.json",),
-        success_marker_path="node_modules/.sdlc-harness-dependency-setup.json",
-    ),
-    VerificationPreparationSpec(
-        preparation_id="generated_source_setup",
-        argv=("npm", "run", "db:generate"),
-        cwd=".",
-        inherited_env_keys=PROFILED_ENV_ALLOWLIST,
-        fixed_env=PROFILED_FIXED_ENV,
-        timeout_seconds=120,
-        trigger_path="packages/db/prisma/schema.prisma",
-        fingerprint_paths=(
-            "package-lock.json",
-            "packages/db/package.json",
-            "packages/db/prisma/schema.prisma",
-            "packages/db/prisma7.config.ts",
-        ),
-        success_marker_path="node_modules/.sdlc-harness-generated-source-setup.json",
-    ),
-)
+def resolve_verification_preparation_specs(policy: VerificationStagePolicy) -> tuple[VerificationPreparationSpec, ...]:
+    """Cài đặt, rồi sinh mã nếu repo có."""
 
-
-_TYPESCRIPT_FULLSTACK_V1_SPECS = (
-    VerificationStageSpec(
-        stage_id="typecheck",
-        argv=("npm", "run", "typecheck"),
-        cwd=".",
-        inherited_env_keys=PROFILED_ENV_ALLOWLIST,
-        fixed_env=PROFILED_FIXED_ENV,
-        timeout_seconds=DEFAULT_STAGE_TIMEOUT_SECONDS,
-        required_package_script="typecheck",
-        required_test_framework="",
-        machine_reporter_args=(),
-    ),
-    VerificationStageSpec(
-        stage_id="unit",
-        argv=("npm", "run", "test:unit"),
-        cwd=".",
-        inherited_env_keys=PROFILED_ENV_ALLOWLIST,
-        fixed_env=PROFILED_FIXED_ENV,
-        timeout_seconds=DEFAULT_STAGE_TIMEOUT_SECONDS,
-        required_package_script="test:unit",
-        required_test_framework="vitest",
-        machine_reporter_args=("--reporter=json", "--outputFile={report_path}"),
-        result_report=("vitest_json", ("--reporter=default", "--reporter=json", "--outputFile.json={report_path}")),
-    ),
-)
-
-_TYPESCRIPT_FULLSTACK_V2_SPECS = (
-    VerificationStageSpec(
-        stage_id="database_ready",
-        argv=("npm", "run", "db:up"),
-        cwd=".",
-        inherited_env_keys=PROFILED_ENV_ALLOWLIST,
-        fixed_env=PROFILED_FIXED_ENV,
-        timeout_seconds=300,
-        required_package_script="db:up",
-        required_test_framework="",
-        machine_reporter_args=(),
-        developer_selectable=False,
-    ),
-    VerificationStageSpec(
-        stage_id="migrate_and_seed",
-        argv=("npm", "run", "db:migrate"),
-        additional_argv=(("npm", "run", "db:seed"), ("npm", "run", "db:seed")),
-        cwd=".",
-        inherited_env_keys=PROFILED_ENV_ALLOWLIST,
-        fixed_env=PROFILED_FIXED_ENV,
-        timeout_seconds=300,
-        required_package_script="db:migrate",
-        required_package_scripts=("db:seed",),
-        required_test_framework="",
-        machine_reporter_args=(),
-        developer_selectable=False,
-    ),
-    *_TYPESCRIPT_FULLSTACK_V1_SPECS,
-    VerificationStageSpec(
-        stage_id="api_database_integration",
-        argv=("npm", "run", "db:smoke"),
-        cwd=".",
-        inherited_env_keys=PROFILED_ENV_ALLOWLIST,
-        fixed_env=PROFILED_FIXED_ENV,
-        timeout_seconds=180,
-        required_package_script="db:smoke",
-        required_test_framework="",
-        machine_reporter_args=(),
-        developer_selectable=False,
-    ),
-    VerificationStageSpec(
-        stage_id="frontend_build",
-        argv=("npm", "run", "build:web"),
-        cwd=".",
-        inherited_env_keys=PROFILED_ENV_ALLOWLIST,
-        fixed_env=PROFILED_FIXED_ENV,
-        timeout_seconds=180,
-        required_package_script="build:web",
-        required_test_framework="",
-        machine_reporter_args=(),
-        developer_selectable=False,
-    ),
-    VerificationStageSpec(
-        stage_id="service_health",
-        argv=("npm", "run", "verify:bootstrap"),
-        cwd=".",
-        inherited_env_keys=PROFILED_ENV_ALLOWLIST,
-        fixed_env=PROFILED_FIXED_ENV,
-        timeout_seconds=120,
-        required_package_script="verify:bootstrap",
-        required_test_framework="",
-        machine_reporter_args=(),
-        developer_selectable=False,
-    ),
-    VerificationStageSpec(
-        stage_id="browser_e2e",
-        argv=("npm", "run", "test:e2e"),
-        cwd=".",
-        inherited_env_keys=PROFILED_ENV_ALLOWLIST,
-        fixed_env=PROFILED_FIXED_ENV,
-        timeout_seconds=300,
-        required_package_script="test:e2e",
-        required_test_framework="playwright",
-        machine_reporter_args=(),
-        developer_selectable=False,
-        report_kind="playwright",
-        report_path="playwright-report/results.json",
-    ),
-    VerificationStageSpec(
-        stage_id="cleanup",
-        argv=("npm", "run", "db:down"),
-        cwd=".",
-        inherited_env_keys=PROFILED_ENV_ALLOWLIST,
-        fixed_env=PROFILED_FIXED_ENV,
-        timeout_seconds=180,
-        required_package_script="db:down",
-        required_test_framework="",
-        machine_reporter_args=(),
-        always_run=True,
-        developer_selectable=False,
-    ),
-)
-
-def _closure_specs(specs: tuple[VerificationStageSpec, ...]) -> tuple[VerificationStageSpec, ...]:
-    """Closure suite = v2 suite with browser_e2e replaced by the Harness-owned runtime_probe."""
-
-    def closure_spec(spec: VerificationStageSpec) -> VerificationStageSpec:
-        if spec.stage_id != "browser_e2e":
-            return spec
-        return VerificationStageSpec(
-            stage_id="runtime_probe",
-            argv=spec.argv,
-            cwd=spec.cwd,
-            inherited_env_keys=spec.inherited_env_keys,
-            fixed_env=spec.fixed_env,
-            timeout_seconds=spec.timeout_seconds,
-            required_package_script=spec.required_package_script,
-            required_test_framework=spec.required_test_framework,
-            machine_reporter_args=spec.machine_reporter_args,
-            developer_selectable=False,
-            report_kind=spec.report_kind,
-            report_path=spec.report_path,
+    def spec(preparation_id: str, preparation: Preparation) -> VerificationPreparationSpec:
+        return VerificationPreparationSpec(
+            preparation_id=preparation_id,
+            **_command_fields(preparation.command),
+            trigger_path=preparation.trigger,
+            fingerprint_paths=preparation.inputs,
+            success_marker_path=f"node_modules/.sdlc-harness-{preparation_id.replace('_', '-')}.json",
         )
 
-    return tuple(closure_spec(spec) for spec in specs)
+    profile = policy.profile
+    generated = (spec("generated_source_setup", profile.generate),) if profile.generate else ()
+    return (spec("dependency_setup", profile.install), *generated)
 
 
-def _browser_specs(specs: tuple[VerificationStageSpec, ...]) -> tuple[VerificationStageSpec, ...]:
-    """Browser suite = closure suite plus browser_capture (same reviewed command) after runtime_probe.
+def resolve_verification_stage_specs(policy: VerificationStagePolicy) -> tuple[VerificationStageSpec, ...]:
+    """Mọi stage của run, đúng thứ tự `policy.stage_ids`."""
 
-    repository_e2e (same reviewed command) runs the repository's own specs before runtime_probe, on the freshly
-    seeded database CI would see; the runner leaves out the Harness-rendered specs.
-    """
+    def spec(stage_id: str, command: Command, **options: object) -> VerificationStageSpec:
+        return VerificationStageSpec(stage_id=stage_id, **_command_fields(command), **options)
 
-    result: list[VerificationStageSpec] = []
-    for spec in _closure_specs(specs):
-        if spec.stage_id == "runtime_probe":
-            result.append(replace(spec, stage_id="repository_e2e"))
-        result.append(spec)
-        if spec.stage_id == "runtime_probe":
-            result.append(replace(spec, stage_id="browser_capture"))
-    return tuple(result)
-
-
-_STAGE_SPECS_BY_POLICY = {
-    VERIFICATION_STAGE_POLICY_VERSION: {
-        "typescript_fullstack_v1": _TYPESCRIPT_FULLSTACK_V2_SPECS,
-    },
-    RUNTIME_CLOSURE_STAGE_POLICY_VERSION: {
-        "typescript_fullstack_v1": _closure_specs(_TYPESCRIPT_FULLSTACK_V2_SPECS),
-    },
-    BROWSER_STAGE_POLICY_VERSION: {
-        "typescript_fullstack_v1": _browser_specs(_TYPESCRIPT_FULLSTACK_V2_SPECS),
-    },
-}
-
-_PREPARATION_SPECS_BY_PROJECT = {
-    "typescript_fullstack_v1": _TYPESCRIPT_FULLSTACK_V1_PREPARATIONS,
-}
-
-
-def resolve_verification_preparation_specs(
-    policy: VerificationStagePolicy,
-    *,
-    run_id: str | None = None,
-) -> tuple[VerificationPreparationSpec, ...]:
-    """Resolve ordered preparation đã review, không nhận argv từ LLM hay work packet."""
-
-    if policy.policy_version not in _SUPPORTED_POLICY_VERSIONS:
-        raise HarnessError(
-            "verification_stage_policy_invalid",
-            f"Unsupported verification stage policy version: {policy.policy_version}",
-            run_id=run_id,
-        )
-    return _PREPARATION_SPECS_BY_PROJECT.get(policy.project_profile_id, ())
-
-
-def resolve_verification_stage_specs(
-    policy: VerificationStagePolicy,
-    *,
-    run_id: str | None = None,
-) -> tuple[VerificationStageSpec, ...]:
-    """Resolve exact ordered specs và chặn policy bị đổi sau khi snapshot."""
-
-    if policy.policy_version not in _SUPPORTED_POLICY_VERSIONS:
-        raise HarnessError(
-            "verification_stage_policy_invalid",
-            f"Unsupported verification stage policy version: {policy.policy_version}",
-            run_id=run_id,
-        )
-    specs = _STAGE_SPECS_BY_POLICY.get(policy.policy_version, {}).get(policy.project_profile_id)
-    if not specs:
-        raise HarnessError(
-            "verification_stage_policy_invalid",
-            f"Project profile has no executable verification registry: {policy.project_profile_id}",
-            run_id=run_id,
-        )
-    expected_stage_ids = tuple(spec.stage_id for spec in specs)
-    if policy.stage_ids != expected_stage_ids:
-        raise HarnessError(
-            "verification_stage_policy_invalid",
-            "Verification stage order does not match the reviewed executable registry.",
-            run_id=run_id,
-        )
-    ownership_mismatches = [
-        spec.stage_id
-        for spec in specs
-        if spec.developer_selectable
-        != (policy.owner_for_stage(spec.stage_id) == DEVELOPER_INTENT_STAGE_OWNER)
-    ]
-    if ownership_mismatches:
-        raise HarnessError(
-            "verification_stage_policy_invalid",
-            "Verification stage ownership disagrees with the executable registry: "
-            + ", ".join(ownership_mismatches),
-            run_id=run_id,
-        )
-    return specs
+    profile, database = policy.profile, policy.profile.database
+    return (
+        spec("database_ready", database.up, run_scoped=True),
+        # The seed runs twice: a second run on seeded data must also pass.
+        spec("migrate_and_seed", database.migrate, run_scoped=True,
+             additional_argv=(database.seed, database.seed) if database.seed else ()),
+        spec("typecheck", profile.static_check),
+        spec("unit", profile.unit.command, result_report=profile.unit),
+        *(spec(check.check_id, check.command, run_scoped=check.needs_database) for check in profile.checks),
+        spec("browser_e2e", profile.browser_tests, run_scoped=True),
+        spec("cleanup", database.down, run_scoped=True, always_run=True),
+    )

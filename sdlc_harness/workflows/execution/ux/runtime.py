@@ -178,7 +178,7 @@ def ux_session(root: Path, *, store, run_id: str, verification_policy, web_packa
             readonly = tests.enter_context(readonly_role(root, env["DATABASE_URL"]))
             writable = tests.enter_context(database_role(root, env["DATABASE_URL"], seed=True))
             control = tests.enter_context(control_server(root, env["DATABASE_URL"], env=env,
-                                                         argv=seed_argv(verification_policy, run_id=run_id)))
+                                                         argv=seed_argv(verification_policy)))
             test_env = {**isolated_env(env), "DATABASE_URL": writable, "SDLC_QA_DATABASE_URL": readonly,
                         "SDLC_QA_API_URL": api_url, "SDLC_QA_WEB_URL": web_url, **control,
                         "SDLC_QA_UX": "1", "SDLC_QA_UX_PRINT": "1", "SDLC_QA_AXE_PATH": str(axe)}

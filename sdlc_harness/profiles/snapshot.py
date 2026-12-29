@@ -1,7 +1,8 @@
-"""Ghim profile và chính sách kiểm chứng vào run, rồi gắn worktree với bản ghim đó.
+"""Ghim hồ sơ repo vào run, rồi gắn worktree với bản ghim đó.
 
-Khi tạo run, Harness lưu định danh dự án, ngôn ngữ, repo đích, nhánh gốc và phiên bản
-chính sách. Nếu workspace đã được gắn, lần gắn sau phải khớp thông tin đã lưu.
+Khi tạo run, Harness lưu cả hồ sơ repo kèm dấu SHA-256, repo đích và nhánh gốc, nên run không đổi khi hồ sơ có bản
+mới. Run tạo trước 29-12-2026 (`profile_snapshot_v2`) chỉ ghim mã, và đọc theo hồ sơ có sẵn cùng mã. Nếu workspace đã
+được gắn, lần gắn sau phải khớp thông tin đã lưu.
 
     `build_profile_snapshot` → `ProfileSnapshotV1` → `resolve_profiles`
     `read_profile_snapshot` → `ProfileSnapshotV1.from_dict` → `resolve_profiles`
@@ -10,19 +11,22 @@ chính sách. Nếu workspace đã được gắn, lần gắn sau phải khớp
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import re
 
 from ..core.errors import HarnessError
 from .model import LanguageProfile, ProjectProfile
-from .registry import get_language_profile, get_project_profile
+from .registry import get_language_profile, get_repo_profile
+from .repo_profile import RepoProfile
 
 
 PROFILE_SNAPSHOT_STATE_KEY = "profile_snapshot"
 # v1 (typecheck/unit verification) stays readable only: runs pinned to it are retired.
 LEGACY_PROFILE_SNAPSHOT_VERSION = "profile_snapshot_v1"
+# v2 names a built-in profile; v3 pins the whole repo profile.
 FULLSTACK_PROFILE_SNAPSHOT_VERSION = "profile_snapshot_v2"
-PROFILE_SNAPSHOT_VERSION = FULLSTACK_PROFILE_SNAPSHOT_VERSION
+PROFILE_SNAPSHOT_VERSION = "profile_snapshot_v3"
+ACTIVE_PROFILE_SNAPSHOT_VERSIONS = (FULLSTACK_PROFILE_SNAPSHOT_VERSION, PROFILE_SNAPSHOT_VERSION)
 LEGACY_VERIFICATION_POLICY_VERSION = "verification_stage_policy_v1"
 FULLSTACK_VERIFICATION_POLICY_VERSION = "verification_stage_policy_v2"
 LEGACY_QA_POLICY_VERSION = "qa_test_policy_v1"
@@ -58,11 +62,14 @@ class ProfileSnapshotV1:
     base_sha: str | None = None
     resolved_component_roots: tuple[tuple[str, tuple[str, ...]], ...] | None = None
     version: str = PROFILE_SNAPSHOT_VERSION
+    repo_profile: RepoProfile | None = None
 
     def __post_init__(self) -> None:
         version = _required_text(self.version, field_name="version")
-        if version not in {LEGACY_PROFILE_SNAPSHOT_VERSION, FULLSTACK_PROFILE_SNAPSHOT_VERSION}:
+        if version not in {LEGACY_PROFILE_SNAPSHOT_VERSION, *ACTIVE_PROFILE_SNAPSHOT_VERSIONS}:
             raise _invalid(f"Unsupported profile snapshot version: {version}")
+        if (self.repo_profile is not None) != (version == PROFILE_SNAPSHOT_VERSION):
+            raise _invalid("Only profile snapshot v3 pins a repo profile, and it must pin one.")
         for field_name in (
             "project_profile_id",
             "project_profile_schema",
@@ -85,11 +92,11 @@ class ProfileSnapshotV1:
             or self.qa_policy_version != LEGACY_QA_POLICY_VERSION
         ):
             raise _invalid("Legacy profile snapshots may use only legacy verification and QA policies.")
-        if self.version == FULLSTACK_PROFILE_SNAPSHOT_VERSION and (
+        if self.version in ACTIVE_PROFILE_SNAPSHOT_VERSIONS and (
             self.verification_policy_version != FULLSTACK_VERIFICATION_POLICY_VERSION
             or self.qa_policy_version != BROWSER_QA_POLICY_VERSION
         ):
-            raise _invalid("Profile snapshot v2 requires full-stack verification and browser QA policies.")
+            raise _invalid(f"{self.version} requires full-stack verification and browser QA policies.")
 
         binding = (
             self.target_manifest_schema,
@@ -141,6 +148,9 @@ class ProfileSnapshotV1:
             "verification_policy_version": self.verification_policy_version,
             "qa_policy_version": self.qa_policy_version,
         }
+        if self.repo_profile is not None:
+            payload["repo_profile"] = self.repo_profile.to_dict()
+            payload["repo_profile_digest"] = self.repo_profile.digest
         if self.is_workspace_bound:
             payload.update(
                 {
@@ -212,8 +222,18 @@ class ProfileSnapshotV1:
                         )
                     )
                 resolved_roots = tuple(parsed_roots)
+            version = _required_text(value.get("version"), field_name="version", run_id=run_id)
+            repo_profile = None
+            if version == PROFILE_SNAPSHOT_VERSION:
+                try:
+                    repo_profile = RepoProfile.from_dict(value.get("repo_profile"))
+                except HarnessError as exc:
+                    raise _invalid(f"Profile snapshot repo_profile is invalid: {exc.message}", run_id=run_id) from exc
+                if value.get("repo_profile_digest") != repo_profile.digest:
+                    raise _invalid("Profile snapshot repo_profile does not match its digest.", run_id=run_id)
             return cls(
-                version=_required_text(value.get("version"), field_name="version", run_id=run_id),
+                version=version,
+                repo_profile=repo_profile,
                 project_profile_id=_required_text(
                     value.get("project_profile_id"),
                     field_name="project_profile_id",
@@ -284,13 +304,22 @@ class ProfileSnapshotV1:
                 raise HarnessError(exc.error_code, exc.message, run_id=run_id) from exc
             raise
 
+    def resolve_repo_profile(self, *, run_id: str | None = None) -> RepoProfile:
+        """The profile this run executes with, checked against the identity the snapshot records."""
+
+        return self._resolve(run_id)[0]
+
     def resolve_profiles(
         self,
         *,
         run_id: str | None = None,
     ) -> tuple[ProjectProfile, LanguageProfile]:
+        profile, language = self._resolve(run_id)
+        return profile.project, language
+
+    def _resolve(self, run_id: str | None) -> tuple[RepoProfile, LanguageProfile]:
         try:
-            project = get_project_profile(self.project_profile_id)
+            profile = self.repo_profile or get_repo_profile(self.project_profile_id)
             language = get_language_profile(self.language_profile_id)
         except HarnessError as exc:
             raise HarnessError(
@@ -298,14 +327,16 @@ class ProfileSnapshotV1:
                 "Profile snapshot references a profile that is no longer registered.",
                 run_id=run_id,
             ) from exc
+        project = profile.project
         if (
-            project.schema_version != self.project_profile_schema
+            project.profile_id != self.project_profile_id
+            or project.schema_version != self.project_profile_schema
             or project.language_profile_id != self.language_profile_id
             or language.schema_version != self.language_profile_schema
         ):
             raise HarnessError(
                 "profile_snapshot_mismatch",
-                "Profile snapshot does not match the current profile registry.",
+                "Profile snapshot does not match its repo profile or the language registry.",
                 run_id=run_id,
             )
         if self.is_workspace_bound:
@@ -324,10 +355,10 @@ class ProfileSnapshotV1:
             ):
                 raise HarnessError(
                     "profile_snapshot_mismatch",
-                    "Profile snapshot workspace binding does not match the current profile registry.",
+                    "Profile snapshot workspace binding does not match its repo profile.",
                     run_id=run_id,
                 )
-        return project, language
+        return profile, language
 
     def bind_workspace(
         self,
@@ -338,16 +369,8 @@ class ProfileSnapshotV1:
         resolved_component_roots: tuple[tuple[str, tuple[str, ...]], ...],
         run_id: str | None = None,
     ) -> "ProfileSnapshotV1":
-        candidate = ProfileSnapshotV1(
-            version=self.version,
-            project_profile_id=self.project_profile_id,
-            project_profile_schema=self.project_profile_schema,
-            language_profile_id=self.language_profile_id,
-            language_profile_schema=self.language_profile_schema,
-            target_remote=self.target_remote,
-            target_base_branch=self.target_base_branch,
-            verification_policy_version=self.verification_policy_version,
-            qa_policy_version=self.qa_policy_version,
+        candidate = replace(
+            self,
             target_manifest_schema=target_manifest_schema,
             target_manifest_digest=target_manifest_digest,
             base_sha=base_sha,
@@ -368,31 +391,20 @@ def build_profile_snapshot(
     project_profile_id: str,
     target_remote: str,
     target_base_branch: str,
-    verification_policy_version: str = FULLSTACK_VERIFICATION_POLICY_VERSION,
-    qa_policy_version: str = BROWSER_QA_POLICY_VERSION,
 ) -> ProfileSnapshotV1:
-    """Resolve registry identity once and freeze it for a newly created run."""
+    """Freeze the repo profile for a newly created run."""
 
-    project = get_project_profile(project_profile_id)
+    profile = get_repo_profile(project_profile_id)
+    project = profile.project
     language = get_language_profile(project.language_profile_id)
-    snapshot_version = (
-        LEGACY_PROFILE_SNAPSHOT_VERSION
-        if (
-            verification_policy_version == LEGACY_VERIFICATION_POLICY_VERSION
-            and qa_policy_version == LEGACY_QA_POLICY_VERSION
-        )
-        else FULLSTACK_PROFILE_SNAPSHOT_VERSION
-    )
     snapshot = ProfileSnapshotV1(
-        version=snapshot_version,
+        repo_profile=profile,
         project_profile_id=project.profile_id,
         project_profile_schema=project.schema_version,
         language_profile_id=language.profile_id,
         language_profile_schema=language.schema_version,
         target_remote=str(target_remote).strip(),
         target_base_branch=str(target_base_branch).strip(),
-        verification_policy_version=verification_policy_version,
-        qa_policy_version=qa_policy_version,
     )
     validated = ProfileSnapshotV1.from_dict(snapshot.to_dict())
     validated.resolve_profiles()

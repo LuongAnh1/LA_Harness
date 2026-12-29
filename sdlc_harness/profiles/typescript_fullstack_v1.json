@@ -1,0 +1,128 @@
+{
+  "schema": "repo_profile_v1",
+  "id": "typescript_fullstack_v1",
+  "language": "typescript_v1",
+  "components": [
+    {"component_id": "web", "editable_roots": ["apps/web/src"]},
+    {"component_id": "api", "editable_roots": ["apps/api/src"]},
+    {"component_id": "contracts", "editable_roots": ["packages/contracts/src"]},
+    {"component_id": "database", "editable_roots": ["packages/db/src", "packages/db/prisma"]},
+    {"component_id": "e2e", "editable_roots": ["tests/e2e"]}
+  ],
+  "protected_paths": [
+    ".sdlc",
+    ".github",
+    "package.json",
+    "package-lock.json",
+    "compose.yaml",
+    "tsconfig.json",
+    "tsconfig.base.json",
+    "vitest.config.ts",
+    "playwright.config.ts",
+    "apps/web/package.json",
+    "apps/web/tsconfig.json",
+    "apps/web/vite.config.ts",
+    "apps/api/package.json",
+    "apps/api/tsconfig.json",
+    "packages/contracts/package.json",
+    "packages/contracts/tsconfig.json",
+    "packages/db/package.json",
+    "packages/db/prisma7.config.ts",
+    "packages/db/tsconfig.json"
+  ],
+  "required_paths": [
+    ".sdlc/target-profile.json",
+    "package.json",
+    "package-lock.json",
+    "compose.yaml",
+    "apps/web",
+    "apps/api",
+    "packages/contracts",
+    "packages/db",
+    "tests/e2e"
+  ],
+  "install": {
+    "run": ["npm", "ci"],
+    "timeout": 300,
+    "trigger": "package-lock.json",
+    "inputs": ["package-lock.json"]
+  },
+  "generate": {
+    "run": ["npm", "run", "db:generate"],
+    "timeout": 120,
+    "trigger": "packages/db/prisma/schema.prisma",
+    "inputs": [
+      "package-lock.json",
+      "packages/db/package.json",
+      "packages/db/prisma/schema.prisma",
+      "packages/db/prisma7.config.ts"
+    ]
+  },
+  "static_check": {
+    "run": ["npm", "run", "typecheck"],
+    "timeout": 120
+  },
+  "unit": {
+    "run": ["npm", "run", "test:unit"],
+    "timeout": 120,
+    "run_all": [
+      "npm", "run", "test:unit", "--",
+      "--reporter=default", "--reporter=json", "--outputFile.json={report}"
+    ],
+    "run_file": [
+      "npm", "run", "test:unit", "--",
+      "--reporter=default", "--reporter=json", "--outputFile.json={report}", "{file}"
+    ],
+    "adapter": "vitest"
+  },
+  "database": {
+    "up": {"run": ["npm", "run", "db:up"], "timeout": 300},
+    "migrate": {"run": ["npm", "run", "db:migrate"], "timeout": 300},
+    "seed": ["npm", "run", "db:seed"],
+    "down": {"run": ["npm", "run", "db:down"], "timeout": 180},
+    "schema_root": "packages/db/prisma",
+    "schema_suffixes": [".prisma", ".sql"],
+    "sample_accounts": {"table": "User", "fields": ["username", "email"]}
+  },
+  "checks": [
+    {"id": "api_database_integration", "run": ["npm", "run", "db:smoke"], "timeout": 180, "needs": ["database"]},
+    {"id": "frontend_build", "run": ["npm", "run", "build:web"], "timeout": 180},
+    {"id": "service_health", "run": ["npm", "run", "verify:bootstrap"], "timeout": 120, "needs": ["database"]}
+  ],
+  "app": {
+    "api_url": "http://127.0.0.1:{api_port}",
+    "web_url": "http://127.0.0.1:{web_port}",
+    "build": {
+      "run": ["npx", "vite", "build", "--config", "vite.config.ts", "--outDir", "{out_dir}", "--emptyOutDir"],
+      "cwd": "apps/web",
+      "env": {"VITE_API_BASE_URL": "{api_url}"},
+      "timeout": 300
+    },
+    "processes": [
+      {
+        "name": "api",
+        "run": ["npm", "run", "start:api"],
+        "env": {
+          "API_HOST": "127.0.0.1",
+          "API_PORT": "{api_port}",
+          "WEB_ORIGIN": "{web_url}",
+          "DATABASE_URL": "{database_url}"
+        },
+        "ready": "{api_url}/health"
+      },
+      {
+        "name": "web",
+        "run": [
+          "npx", "vite", "preview", "--config", "vite.config.ts", "--host", "127.0.0.1",
+          "--port", "{web_port}", "--strictPort", "--outDir", "{out_dir}"
+        ],
+        "cwd": "apps/web",
+        "ready": "{web_url}"
+      }
+    ]
+  },
+  "browser_tests": {
+    "run": ["npm", "run", "test:e2e"],
+    "timeout": 300
+  }
+}

@@ -19,7 +19,7 @@ import re
 from .engine import merge_queue as git
 from ...agents.execution.answers import is_repo_path
 from ...agents.execution.findings import is_e2e_spec
-from ...verification.runner import HARNESS_LANE_STAGES, MAX_OUTPUT_CHARS, VerificationRunner
+from ...verification.runner import MAX_OUTPUT_CHARS, VerificationRunner
 from .engine.e2e import fresh_run_database
 from .engine.shared import _Stopped, _now
 
@@ -89,7 +89,7 @@ class _IntegrationStage:
             if head != first["head"]:
                 raise _Stopped("H changed before the flaky pipeline rerun")
         policy = self.ctx.verification_policy
-        stage_ids = tuple(stage for stage in policy.stage_ids if stage not in HARNESS_LANE_STAGES)
+        stage_ids = policy.stage_ids
         start = _now()
         # Every pipeline sees migrations and the seed only (owner 2026-12-01: r4 SU epoch 5, red journeys stopped
         # before their clean-up and their published rows pushed a seeded article off an e2e spec's first page).

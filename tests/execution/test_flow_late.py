@@ -15,7 +15,7 @@ import sys
 import pytest
 
 from sdlc_harness.core.errors import HarnessError
-from sdlc_harness.verification.runner import HARNESS_LANE_STAGES, VerificationResult, VerificationStageResult
+from sdlc_harness.verification.runner import VerificationResult, VerificationStageResult
 from sdlc_harness.verification.registry import resolve_verification_stage_specs
 from sdlc_harness.workflows.execution import base, flow, wave
 from sdlc_harness.workflows.execution.engine import journal, locked_tests, shared
@@ -43,7 +43,7 @@ class Pipeline:
         self.calls = []
 
     def run_harness_stages(self, *, target_path, run_id, verification_policy, stage_ids, seed_test_env=None):
-        assert stage_ids == tuple(stage for stage in verification_policy.stage_ids if stage not in HARNESS_LANE_STAGES)
+        assert stage_ids == verification_policy.stage_ids
         self.calls.append((target_path, stage_ids))
         fail = self.failures.pop(0) if self.failures else None
         rows = []
@@ -402,9 +402,6 @@ def test_s5_scope_limit_counts_four_verdicts_across_resume(workspace):
 
 
 def test_pipeline_repair_keeps_existing_smoke_assertions_and_routes_product_defect(workspace):
-    from sdlc_harness.verification.policy import build_verification_stage_policy_version
-    from sdlc_harness.verification.policy import BROWSER_STAGE_POLICY_VERSION
-
     _, _, h, _ = workspace
     smoke = "packages/db/src/smoke.ts"
     original = "assert(await aliceFollowsBob());\nassert(await aliceHasFavorite());\n"
@@ -441,9 +438,7 @@ def test_pipeline_repair_keeps_existing_smoke_assertions_and_routes_product_defe
                 self.failures.append("api_database_integration")
             return super().run_harness_stages(**kwargs)
 
-    policy = build_verification_stage_policy_version(project=early.fixtures.PROJECT,
-                                                    policy_version=BROWSER_STAGE_POLICY_VERSION)
-    ctx = replace(make_context(workspace, override=worker), verification_policy=policy,
+    ctx = replace(make_context(workspace, override=worker),
                   pipeline_runner=SmokePipeline(), known_ids={"R-1", "DD-8"},
                   design_markdown="# Design\nDD-8: Preserve existing relationships when seed runs again.")
     advance(ctx, "base_done", "wave_done", "integration_done")

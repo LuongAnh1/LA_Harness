@@ -14,10 +14,9 @@ import pytest
 
 from sdlc_harness.application.hoc_read import _preview
 from sdlc_harness.core.errors import HarnessError
-from sdlc_harness.profiles import get_project_profile
+from sdlc_harness.profiles import RepoProfile, get_repo_profile
 from sdlc_harness.storage.runtime import RuntimeStore
-from sdlc_harness.verification.parallel_services import ParallelServicesSpec
-from sdlc_harness.verification.policy import build_verification_stage_policy
+from sdlc_harness.verification.policy import VerificationStagePolicy
 from sdlc_harness.verification.runner import run_scoped_env
 from sdlc_harness.workflows import preview
 from sdlc_harness.workflows.execution.qa.copies import _port_free
@@ -36,12 +35,16 @@ def rig(tmp_path, monkeypatch):
     store.run_dir(RUN).mkdir(parents=True)
     root = tmp_path / "worktree"
     root.mkdir()
-    spec = ParallelServicesSpec(
-        api_argv=("node", "-e", _SERVE % "process.env.API_PORT"), api_cwd=".", api_host_env="API_HOST", api_port_env="API_PORT",
-        api_origin_env="WEB_ORIGIN", api_database_env="DATABASE_URL", api_health_path="/health", web_cwd=".",
-        web_api_env="WEB_API", web_build_argv=("node", "-e", "require('fs').mkdirSync(process.argv[1])", "{out_dir}"),
-        web_preview_argv=("node", "-e", "delete process.env.DATABASE_URL;" + _SERVE % "+process.argv[1]", "{port}"))
-    policy = build_verification_stage_policy(project=get_project_profile("typescript_fullstack_v1"))
+    source = get_repo_profile("typescript_fullstack_v1").to_dict()
+    source["app"].update(
+        build={"run": ["node", "-e", "require('fs').mkdirSync(process.argv[1])", "{out_dir}"], "timeout": 30},
+        processes=[
+            {"name": "api", "run": ["node", "-e", _SERVE % "process.env.API_PORT"],
+             "env": {"API_PORT": "{api_port}", "DATABASE_URL": "{database_url}"}, "ready": "{api_url}/health"},
+            {"name": "web", "run": ["node", "-e", "delete process.env.DATABASE_URL;" + _SERVE % "+process.argv[1]", "{web_port}"],
+             "ready": "{web_url}"},
+        ])
+    policy = VerificationStagePolicy(RepoProfile.from_dict(source))
     commands, broken = [], set()
 
     def command(_root, argv, env, **_):
@@ -50,7 +53,6 @@ def rig(tmp_path, monkeypatch):
             raise ValueError(f"{argv[-1]} broke")
 
     monkeypatch.setattr(preview, "_must_run", command)
-    monkeypatch.setattr(preview, "parallel_services_spec", lambda _profile: spec)
     monkeypatch.setattr(preview, "verification_policy_for_state", lambda _state, run_id: policy)
     monkeypatch.setattr(preview, "AgentWorktrees", lambda _settings, run_id: SimpleNamespace(
         root=lambda _agent: root, _git=lambda *_: SimpleNamespace(stdout=b"0123456789\n")))

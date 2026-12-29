@@ -22,6 +22,7 @@ import posixpath
 import re
 import shlex
 
+from ..profiles.repo_profile import RepoProfile
 from .landscape import after_mount_middleware
 from .providers import _IMPORT, _REEXPORT, _defining_file, _imported_names, _resolve_specifier, _workspace_packages
 from .manifests import package_workspaces
@@ -194,17 +195,16 @@ def build_repo_facts(
 
 
 def repo_facts_for_profile(
-    target_path: Path, unit_files: Mapping[str, Sequence[str]], *, project_profile_id: str
+    target_path: Path, unit_files: Mapping[str, Sequence[str]], *, profile: RepoProfile
 ) -> RepoFacts:
-    """`build_repo_facts` fed from the pinned project profile and its verification registry."""
+    """`build_repo_facts` fed from the run's repo profile."""
 
-    from ..verification.policy import build_verification_stage_policy
-    from ..profiles.registry import DATABASE_SCHEMA_ROOT, DATABASE_SCHEMA_SUFFIXES
-    from ..profiles.registry import get_language_profile, get_project_profile
+    from ..verification.policy import VerificationStagePolicy
+    from ..profiles.registry import get_language_profile
     from ..verification.registry import resolve_verification_preparation_specs, resolve_verification_stage_specs
 
-    project = get_project_profile(project_profile_id)
-    policy = build_verification_stage_policy(project=project)
+    project = profile.project
+    policy = VerificationStagePolicy(profile)
     stages = resolve_verification_stage_specs(policy)
     preparations = resolve_verification_preparation_specs(policy)
     argvs: list[tuple[Sequence[str], str]] = []
@@ -220,8 +220,8 @@ def repo_facts_for_profile(
         generate_triggers=[item.trigger_path for item in preparations if item.preparation_id == GENERATED_SOURCE_PREPARATION],
         gate_stage_ids=tuple(stage_id for stage_id in GATE_STAGE_IDS if stage_id in {stage.stage_id for stage in stages}),
         test_suffixes=get_language_profile(project.language_profile_id).test_suffixes,
-        schema_roots=(DATABASE_SCHEMA_ROOT,),
-        schema_suffixes=DATABASE_SCHEMA_SUFFIXES,
+        schema_roots=(profile.database.schema_root,),
+        schema_suffixes=profile.database.schema_suffixes,
     )
 
 

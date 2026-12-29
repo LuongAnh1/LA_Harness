@@ -1,6 +1,6 @@
 """Chuẩn bị worktree và chạy các bước kiểm chứng đã ghim cho run H-OC.
 
-Bộ chạy lấy lệnh từ danh mục đã duyệt, kiểm thư mục chạy và thu kết quả từng bước.
+Bộ chạy lấy lệnh từ hồ sơ repo của run, kiểm thư mục chạy và thu kết quả từng bước.
 Các bước cần cơ sở dữ liệu riêng nhận biến môi trường theo mã run. Bước chuẩn bị
 có thể dùng lại kết quả khi dấu kiểm đầu vào còn khớp.
 
@@ -9,15 +9,12 @@ có thể dùng lại kết quả khi dấu kiểm đầu vào còn khớp.
 
 from __future__ import annotations
 
-from collections.abc import Collection
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
 import hashlib
 import json
 import os
 from pathlib import Path
-import posixpath
-import re
 import shutil
 import subprocess
 import tempfile
@@ -26,29 +23,23 @@ from typing import Any
 
 from ..core.errors import HarnessError
 from ..core.process import run_bounded
+from ..profiles.repo_profile import fill
 from .policy import VerificationStagePolicy
 from .registry import (
+    PROFILED_ENV_ALLOWLIST,
     VerificationPreparationSpec,
     VerificationStageSpec,
     resolve_verification_preparation_specs,
     resolve_verification_stage_specs,
 )
 from .seed_spec import seed_spec_environment
+from .unit_report import ADAPTERS, UnitResults, read_unit_report
 
 MAX_OUTPUT_CHARS = 20000
 # Run-scoped database identity; Compose creates it and DATABASE_URL points at it.
 _RUN_DATABASE_USER = "postgres"
 _RUN_DATABASE_PASSWORD = "postgres"
 _RUN_DATABASE_NAME = "sdlc_app"
-_RUN_SCOPED_STAGE_IDS = {
-    "database_ready",
-    "migrate_and_seed",
-    "api_database_integration",
-    "service_health",
-    "browser_e2e",
-    "cleanup",
-}
-HARNESS_LANE_STAGES = frozenset({"runtime_probe", "browser_capture", "repository_e2e"})
 
 
 @dataclass(frozen=True)
@@ -73,6 +64,7 @@ class VerificationStageResult:
     env_keys: dict[str, object] | None = None
     unit_tests: dict[str, list[tuple[str, str]]] | None = None
     unit_load_error: str | None = None
+    unit_unresolved: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, object]:
         payload: dict[str, object] = {
@@ -95,6 +87,7 @@ class VerificationStageResult:
             payload["unit_tests"] = self.unit_tests
         if self.unit_load_error is not None:
             payload["unit_load_error"] = self.unit_load_error
+            payload["unit_unresolved"] = list(self.unit_unresolved)
         if self.env_keys is not None:
             payload["env_keys"] = dict(self.env_keys)
         return payload
@@ -163,7 +156,7 @@ class VerificationRunner:
         """Run an ordered selection of pinned stages with optional Harness-owned unit evidence."""
 
         selected = set(stage_ids)
-        if (not selected or selected & HARNESS_LANE_STAGES
+        if (not selected
                 or tuple(stage for stage in verification_policy.stage_ids if stage in selected) != stage_ids
                 or (report_unit_tests and "unit" not in selected)
                 or (unit_file is not None and (not report_unit_tests or stage_ids != ("unit",)))):
@@ -193,8 +186,7 @@ class VerificationRunner:
         target_root = target_path.resolve()
         if not target_root.is_dir():
             raise HarnessError("verification_preparation_failed", "Preparation target is not a directory.", run_id=run_id)
-        resolve_verification_stage_specs(verification_policy, run_id=run_id)
-        specs = resolve_verification_preparation_specs(verification_policy, run_id=run_id)
+        specs = resolve_verification_preparation_specs(verification_policy)
         if preparation_ids is not None:
             requested = set(preparation_ids)
             specs = tuple(spec for spec in specs if spec.preparation_id in requested)
@@ -217,7 +209,7 @@ class VerificationRunner:
     ) -> VerificationResult:
         """Chạy ordered smoke suite bằng registry, không đọc executable data từ packet."""
 
-        specs = resolve_verification_stage_specs(verification_policy, run_id=run_id)
+        specs = resolve_verification_stage_specs(verification_policy)
         # Harness-owned env reaches exactly one stage each; no other stage sees these keys.
         stage_extra_env = {
             "browser_e2e": {k: seed_test_env[k] for k in ("SDLC_SEED_TOOL", "SDLC_SEED_URL", "SDLC_SEED_TOKEN")}
@@ -231,7 +223,7 @@ class VerificationRunner:
                 "Developer unit stage selection does not match the immutable verification policy.",
                 run_id=run_id,
             )
-        preparation_specs = resolve_verification_preparation_specs(verification_policy, run_id=run_id)
+        preparation_specs = resolve_verification_preparation_specs(verification_policy)
         planned_stage_ids = tuple(spec.stage_id for spec in specs)
         target_root = target_path.resolve()
         if not target_root.is_dir():
@@ -269,13 +261,17 @@ class VerificationRunner:
                 selected_test_files=selected_test_files,
             )
 
-        prepared: list[tuple[VerificationStageSpec, Path, str, dict[str, str]]] = []
+        prepared: list[tuple[VerificationStageSpec, Path, tuple[tuple[str, ...], ...], dict[str, str], dict[str, str]]] = []
         for spec in specs:
-            required_scripts = {
-                value
-                for value in (spec.required_package_script, *spec.required_package_scripts)
-                if value
-            }
+            first_argv = spec.argv
+            if spec.stage_id == "unit" and report_unit_tests:
+                if spec.result_report is None or spec.result_report.adapter not in ADAPTERS:
+                    raise HarnessError(
+                        "verification_stage_policy_invalid", "The unit stage has no supported result report.", run_id=run_id,
+                    )
+                first_argv = spec.result_report.run_file if unit_file else spec.result_report.run_all
+            argvs = (first_argv, *spec.additional_argv)
+            required_scripts = {argv[2] for argv in argvs if argv[:2] == ("npm", "run") and len(argv) > 2}
             missing_scripts = sorted(required_scripts - scripts)
             if missing_scripts:
                 return _profiled_preflight_failure(
@@ -307,82 +303,55 @@ class VerificationRunner:
                 run_id=run_id,
                 extra_env=stage_extra_env.get(spec.stage_id) or None,
             )
-            executable = shutil.which(spec.argv[0], path=_environment_value(env, "PATH") or "")
-            if not executable:
+            programs = {argv[0]: shutil.which(argv[0], path=_environment_value(env, "PATH") or "") for argv in argvs}
+            missing_programs = [name for name, found in programs.items() if not found]
+            if missing_programs:
                 return _profiled_preflight_failure(
                     target_path=target_root,
                     planned_stage_ids=planned_stage_ids,
-                    reason=f"Verification executable was not found: {spec.argv[0]}",
+                    reason=f"Verification executable was not found: {missing_programs[0]}",
                     selected_test_files=selected_test_files,
                     failure_kind="environment",
                 )
-            prepared.append((spec, stage_cwd, executable, env))
+            prepared.append((spec, stage_cwd, argvs, programs, env))
         env_keys_by_stage = {
             spec.stage_id: _stage_env_keys(
                 spec,
                 run_id=run_id,
                 extra_env=stage_extra_env.get(spec.stage_id) or {},
             )
-            for spec, _, _, _ in prepared
+            for spec, *_ in prepared
         }
 
         stage_results: list[VerificationStageResult] = []
         first_failure: VerificationStageResult | None = None
-        for spec, stage_cwd, executable, env in prepared:
+        for spec, stage_cwd, argvs, programs, env in prepared:
             if first_failure is not None and not spec.always_run:
                 continue
             stage_selected_files = selected_test_files if spec.stage_id == "unit" else ()
-            logical_argv = spec.argv
-            executable_argv = [executable, *spec.argv[1:]]
+            logical_argv = argvs[0]
+            executable_argv = [programs[logical_argv[0]], *logical_argv[1:]]
             report_directory: tempfile.TemporaryDirectory[str] | None = None
             report_path: Path | None = None
             unit_evidence = spec.stage_id == "unit" and report_unit_tests
             if unit_evidence:
-                if not spec.result_report or spec.result_report[0] != "vitest_json":
-                    raise HarnessError(
-                        "verification_stage_policy_invalid", "The unit stage has no supported result report.", run_id=run_id,
-                    )
-                reporter_args = spec.result_report[1]
-                if not reporter_args:
-                    raise HarnessError(
-                        "verification_stage_policy_invalid",
-                        "The profiled unit stage has no machine-readable reporter contract.",
-                        run_id=run_id,
-                    )
                 local = target_root / "docs" / "sdlc-local"
                 if local.resolve() != local:
                     raise HarnessError("qa_test_unsafe_path", "Unit report directory escapes the target.", run_id=run_id)
                 local.mkdir(parents=True, exist_ok=True)
-                report_directory = tempfile.TemporaryDirectory(prefix="sdlc-harness-vitest-", dir=local)
+                report_directory = tempfile.TemporaryDirectory(prefix="sdlc-harness-unit-", dir=local)
                 report_path = Path(report_directory.name) / "report.json"
-                logical_reporter_args = tuple(
-                    item.replace("{report_path}", "<temporary-vitest-json-report>")
-                    for item in reporter_args
-                )
-                executable_reporter_args = tuple(
-                    item.replace("{report_path}", str(report_path))
-                    for item in reporter_args
-                )
-                logical_argv = (
-                    *spec.argv,
-                    "--",
-                    *logical_reporter_args,
-                    *stage_selected_files,
-                )
-                executable_argv = [
-                    executable,
-                    *spec.argv[1:],
-                    "--",
-                    *executable_reporter_args,
-                    *stage_selected_files,
-                ]
+                slots = {"report": "<temporary-unit-report>", "file": unit_file or ""}
+                logical_argv = tuple(fill(item, slots) for item in argvs[0])
+                slots["report"] = str(report_path)
+                executable_argv = [programs[argvs[0][0]], *(fill(item, slots) for item in argvs[0][1:])]
             start = time.monotonic()
             try:
                 command_steps = [
                     (logical_argv, executable_argv),
                     *[
-                        (argv, [executable, *argv[1:]])
-                        for argv in spec.additional_argv
+                        (argv, [programs[argv[0]], *argv[1:]])
+                        for argv in argvs[1:]
                     ],
                 ]
                 completed_steps: list[subprocess.CompletedProcess[str]] = []
@@ -442,23 +411,18 @@ class VerificationRunner:
                     item.stderr for item in completed_steps if item.stderr
                 )
                 verified_test_files: tuple[str, ...] = ()
-                unit_tests = None
-                unit_load_error = None
+                unit = UnitResults()
                 report_error = ""
                 report_failure_kind = ""
                 if unit_evidence:
                     try:
-                        unit_report = _vitest_unit_results(
-                            report_path, target_root, completed.returncode, unit_file=unit_file,
+                        unit = read_unit_report(
+                            spec.result_report.adapter, report_path, target_root, completed.returncode, unit_file=unit_file,
                         )
-                        if isinstance(unit_report, str):
-                            unit_load_error = report_error = unit_report
-                        else:
-                            unit_tests = unit_report
-                            verified_test_files = tuple(unit_tests)
+                        report_error = unit.load_error or ""
+                        verified_test_files = tuple(unit.tests or ())
                     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as exc:
-                        unit_tests = None
-                        report_error, report_failure_kind = f"Invalid Vitest unit report: {exc}", "policy"
+                        report_error, report_failure_kind = f"Invalid unit report: {exc}", "policy"
                 stage_passed = completed.returncode == 0 and not report_error
                 failure_kind = ""
                 if not stage_passed:
@@ -486,8 +450,9 @@ class VerificationRunner:
                     failure_kind=failure_kind,
                     selected_test_files=stage_selected_files,
                     verified_test_files=verified_test_files,
-                    unit_tests=unit_tests,
-                    unit_load_error=unit_load_error,
+                    unit_tests=unit.tests,
+                    unit_load_error=unit.load_error,
+                    unit_unresolved=unit.unresolved,
                 )
             finally:
                 if report_directory is not None:
@@ -526,91 +491,17 @@ def _package_scripts(target_root: Path) -> tuple[set[str], str]:
     return {str(key) for key, value in scripts.items() if isinstance(value, str) and value.strip()}, ""
 
 
-def _vitest_unit_results(
-    report_path: Path, target_root: Path, exit_code: int, *, unit_file: str | None = None,
-) -> dict[str, list[tuple[str, str]]] | str:
-    """Return assertion results, or Vitest's load error message for one selected file."""
-    report = json.loads(report_path.read_text(encoding="utf-8"))
-    items = report["testResults"]
-    if not isinstance(items, list):
-        raise ValueError("Expected a testResults array.")
-    tests = {}
-    failed = 0
-    for item in items:
-        raw_name = item["name"]
-        if not isinstance(raw_name, str) or not raw_name.strip():
-            raise ValueError("Missing unit test file path.")
-        path = (target_root / raw_name).resolve().relative_to(target_root).as_posix()
-        if unit_file is not None and len(items) == 1 and path == unit_file and (
-            "assertionResults" not in item or item["assertionResults"] == []
-        ):
-            message = item.get("message")
-            if (isinstance(message, str) and message.strip() and item["status"] == "failed"
-                    and report["numFailedTests"] == 0 and report["success"] is False and exit_code == 1):
-                return message
-        assertions = item["assertionResults"]
-        if path in tests or not isinstance(assertions, list) or not assertions:
-            raise ValueError(f"Missing or duplicate unit test results for {path}.")
-        rows = []
-        for assertion in assertions:
-            name, status = assertion["fullName"], assertion["status"]
-            if not isinstance(name, str) or not name.strip() or status not in {
-                "passed", "failed", "skipped", "pending", "todo", "disabled",
-            }:
-                raise ValueError(f"Invalid unit assertion result for {path}.")
-            rows.append((name, status))
-        failures = sum(status == "failed" for _, status in rows)
-        if item["status"] != ("failed" if failures else "passed"):
-            raise ValueError(f"Unit suite result is inconsistent or has a non-assertion failure in {path}.")
-        tests[path] = rows
-        failed += failures
-    # Vitest counts nested describe blocks as suites, independently of testResults files.
-    if (not tests or report["numFailedTests"] != failed
-            or report["success"] is not (failed == 0) or exit_code != int(failed > 0)):
-        raise ValueError("Vitest report does not account for the exit status and all failing tests.")
-    if unit_file is not None and tests.keys() != {unit_file}:
-        raise ValueError("Vitest report does not match the selected unit file.")
-    return tests
-
-
-def missing_new_module(message: str, test_path: str, new_files: Collection[str]) -> bool:
-    """Recognize Vitest's missing relative import of a file declared new in Design."""
-    clean = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", message).strip()
-    match = re.fullmatch(r"Cannot find module '(\.\.?/[^'\\:\x00-\x1f]*)'(?: imported from [^\r\n]+)?", clean)
-    if not match:
-        return False
-    specifier = match[1]
-    path = posixpath.normpath(posixpath.join(posixpath.dirname(test_path), specifier))
-    if path in {"..", "/"} or path.startswith(("../", "/")):
-        return False
-    extensions = (".ts", ".tsx", ".js", ".jsx")
-    if not specifier.endswith("/"):
-        if path in new_files:
-            return True
-        stem, suffix = posixpath.splitext(path)
-        if suffix == ".js":
-            return any(stem + ext in new_files for ext in (".ts", ".tsx"))
-        if suffix == ".jsx":
-            return stem + ".tsx" in new_files
-        if path.endswith(extensions):
-            return False
-        if any(path + ext in new_files for ext in extensions):
-            return True
-    index = posixpath.normpath(posixpath.join(path, "index"))
-    return any(index + ext in new_files for ext in extensions)
-
-
 def _profiled_verification_env(
     spec: VerificationStageSpec | VerificationPreparationSpec,
     *,
     run_id: str | None = None,
     extra_env: dict[str, str] | None = None,
 ) -> dict[str, str]:
-    allowed = {key.casefold() for key in spec.inherited_env_keys}
+    allowed = {key.casefold() for key in PROFILED_ENV_ALLOWLIST}
     env = {key: value for key, value in os.environ.items() if key.casefold() in allowed}
     env.update(dict(spec.fixed_env))
     env.update(extra_env or {})
-    if run_id and getattr(spec, "stage_id", "") in _RUN_SCOPED_STAGE_IDS:
+    if run_id and isinstance(spec, VerificationStageSpec) and spec.run_scoped:
         env.update(run_scoped_env(run_id))
     return env
 
@@ -643,12 +534,12 @@ def _stage_env_keys(
 ) -> dict[str, object]:
     """Record fixed environment values and the names of inherited, run-scoped and seed keys."""
 
-    allowed = {key.casefold() for key in spec.inherited_env_keys}
+    allowed = {key.casefold() for key in PROFILED_ENV_ALLOWLIST}
     return {
         "inherited": sorted(key for key in os.environ if key.casefold() in allowed),
         "fixed": dict(spec.fixed_env),
         "run_scoped": (
-            sorted(run_scoped_env(run_id)) if run_id and spec.stage_id in _RUN_SCOPED_STAGE_IDS else []
+            sorted(run_scoped_env(run_id)) if run_id and spec.run_scoped else []
         ),
         "harness": sorted(extra_env),
         "harness_constants": {},

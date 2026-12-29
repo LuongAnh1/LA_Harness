@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from ..core.errors import HarnessError
-from ..profiles.snapshot import PROFILE_SNAPSHOT_STATE_KEY, read_profile_snapshot
+from ..profiles.snapshot import ACTIVE_PROFILE_SNAPSHOT_VERSIONS, PROFILE_SNAPSHOT_STATE_KEY, read_profile_snapshot
 from ..core.run_state import LANE_PINS
 
 
@@ -232,6 +232,6 @@ def retired_contract_pins(state: Mapping[str, object]) -> list[str]:
             retired.append(f"{lane}.mode")
     # profile_snapshot_v1 pins the typecheck/unit-only verification suite (retired 2026-11-18).
     snapshot = state.get("profile_snapshot")
-    if isinstance(snapshot, Mapping) and snapshot.get("version") != "profile_snapshot_v2":
+    if isinstance(snapshot, Mapping) and snapshot.get("version") not in ACTIVE_PROFILE_SNAPSHOT_VERSIONS:
         retired.append("profile_snapshot.version")
     return retired

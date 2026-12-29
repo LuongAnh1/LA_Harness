@@ -19,6 +19,7 @@ from sdlc_harness.workflows.requirement.flow import (
     _DRAFT_STAGE, REVIEW_REPAIR_LIMIT, RunSetupPending, _MarkdownFlow, agent_defaults, question_file_issues,
 )
 from sdlc_harness.workflows.requirement import workflow as workflow_module
+from tests._support import bound_profile_snapshot
 from tests.requirement.test_flow import DOCUMENT, SOURCE
 
 PAGE, TEST, SCHEMA = "apps/web/Page.tsx", "apps/web/Page.test.tsx", "packages/db/prisma/schema.prisma"
@@ -214,10 +215,10 @@ def _flow(tmp_path, answers):
     """A flow with a finished draft whose Refiner answers the proposal turn from `answers`."""
     flow = object.__new__(_MarkdownFlow)
     flow.run_id, flow.source_text, flow.refiner_timeout = "run_x", SOURCE, 1
-    flow.setup_default, flow.project_profile_id = DEFAULT, "typescript_fullstack_v1"
+    flow.setup_default = DEFAULT
     flow.record = {"rounds": [{"round": 1, "kind": "draft", "markdown_artifact": "draft.md"}]}
     flow.record_path = tmp_path / "record.json"
-    flow.store = SimpleNamespace(relative=lambda path: path.name)
+    flow.store = SimpleNamespace(relative=lambda path: path.name, read_state=lambda run_id: {"profile_snapshot": bound_profile_snapshot()})
     flow._template = lambda name: (PHASE_PROMPT_DIRS["requirement"] / name).read_text(encoding="utf-8")
     texts = {"draft.md": DOCUMENT}
     flow._artifact_text = texts.__getitem__

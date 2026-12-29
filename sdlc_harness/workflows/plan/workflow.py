@@ -17,6 +17,7 @@ from ...core.config import Settings
 from ...workers.phase import require_phase_worker_pin
 from ...core.errors import HarnessError
 from ...storage.runtime import RuntimeStore, utc_now_iso
+from ...verification.policy import verification_policy_for_state
 from ...core.run_state import (
     IMPLEMENTATION_PLAN_CONTRACT_STATE_KEY,
 )
@@ -192,7 +193,7 @@ class HocPlanWorkflow(PlanWorkflowState):
         trace = json.loads((root / str(approved["design_trace"])).read_text(encoding="utf-8"))
         markdown = (root / str(approved["design_markdown"])).read_bytes().decode("utf-8")
         requirement = json.loads((root / str(approved["requirement_trace"])).read_text(encoding="utf-8"))
-        profile_id = str(_dict_value(state.get("profile_snapshot")).get("project_profile_id") or "")
+        repo_profile = verification_policy_for_state(state, run_id=run_id).profile
         if state.get("status") != "implementation_planning":
             state.update({"updated_at": utc_now_iso(), "status": "implementation_planning",
                           "current_phase": "implementation_planning"})
@@ -205,7 +206,7 @@ class HocPlanWorkflow(PlanWorkflowState):
                 design_trace=trace,
                 design_markdown=markdown,
                 requirement_trace=requirement,
-                project_profile_id=profile_id,
+                repo_profile=repo_profile,
                 k=int(state["plan_parallel_agents"]),
                 step_review=self.plan_step_review,
                 phase_worker_config=state.get("phase_worker_config"),

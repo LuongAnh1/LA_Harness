@@ -183,12 +183,13 @@ mới phải được xếp tầng trong `_LAYERS`.
 - **`sdlc_harness/`** (engine), từ dưới lên:
   - `core/`: module lá `errors`, `coerce`, `console`, `run_state`, `process` (`run_bounded`, `kill_process_tree`) không
     import package khác; `config`, `config_schema`, `runtime_config` đọc `profiles`.
-  - `profiles/` (khai báo profile dự án và ngôn ngữ, manifest repo đích, snapshot ghim vào run); `storage/` (state,
-    artifact, khóa `RuntimeActionLock`/`WorkspaceFileLock`) và `events/` cùng tầng; `sources/` (nguồn UC, Jira);
-    `verification/` (`registry.py` danh mục lệnh đã duyệt, `runner.py`, `run_scoped_env` DB riêng theo run,
-    `seed_spec.py` cũng chép vào H thành `run_finding.py`, `policy.py`); `workspaces/` (`manager.py` worktree theo run,
-    `agent_worktrees.py` theo agent, `github.py` đọc PR cho dọn workspace); `repo_context/` (đọc code TypeScript/npm
-    của repo đích: CodeGraph, route, `package.json`, dữ kiện cho Plan, lần import).
+  - `profiles/` (`repo_profile.py` hợp đồng chức năng và bộ đọc hồ sơ repo, hồ sơ Conduit là file JSON cùng thư mục,
+    profile ngôn ngữ, manifest repo đích, snapshot ghim cả hồ sơ vào run); `storage/` (state, artifact, khóa
+    `RuntimeActionLock`/`WorkspaceFileLock`) và `events/` cùng tầng; `sources/` (nguồn UC, Jira); `verification/`
+    (`registry.py` đổi hồ sơ thành các bước kiểm, `unit_report.py` mẫu kết quả test chung, `runner.py`, `run_scoped_env`
+    DB riêng theo run, `seed_spec.py` cũng chép vào H thành `run_finding.py`, `policy.py`); `workspaces/` (`manager.py`
+    worktree theo run, `agent_worktrees.py` theo agent, `github.py` đọc PR cho dọn workspace); `repo_context/` (đọc code
+    TypeScript/npm của repo đích: CodeGraph, route, `package.json`, dữ kiện cho Plan, lần import).
   - `workers/`: `codex.py` (Codex worker), `command_rules.py` (G15), `phase.py` (ghim worker Phase 1–3), `step_review.py`,
     `answers.py`.
   - `agents/` (theo phase, bản đồ ở `agents/__init__.py`): `requirement/`, `design/`, `plan/` (`task_graph.py`,

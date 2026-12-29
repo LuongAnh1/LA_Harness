@@ -20,14 +20,15 @@ from sdlc_harness.profiles import (
     ProfileRegistry,
     ProfileSnapshotV1,
     ProjectProfile,
+    RepoProfile,
     build_profile_snapshot,
     get_language_profile,
     get_project_profile,
+    get_repo_profile,
     list_project_profile_ids,
     profile_status_metadata,
     read_profile_snapshot,
 )
-from sdlc_harness.verification.policy import build_verification_stage_policy
 
 
 def _language() -> LanguageProfile:
@@ -85,7 +86,7 @@ class ProfileRegistryTests(unittest.TestCase):
         )
         self.assertEqual(project.verification_stage_ids[-1], "cleanup")
         self.assertEqual(
-            build_verification_stage_policy(project=project).stage_ids,
+            get_repo_profile("typescript_fullstack_v1").stage_ids,
             (
                 "database_ready",
                 "migrate_and_seed",
@@ -257,6 +258,8 @@ class ProfileRegistryTests(unittest.TestCase):
             [],
             {},
             {**snapshot, "version": "profile_snapshot_v1"},
+            {**snapshot, "repo_profile": None},
+            {**snapshot, "repo_profile": {**snapshot["repo_profile"], "protected_paths": ["package.json"]}},
             {**snapshot, "target_remote": ""},
             {**snapshot, "target_base_branch": " main "},
         )
@@ -265,6 +268,49 @@ class ProfileRegistryTests(unittest.TestCase):
             with self.subTest(payload=payload), self.assertRaises(HarnessError) as context:
                 ProfileSnapshotV1.from_dict(payload)
             self.assertEqual(context.exception.error_code, "profile_snapshot_invalid")
+
+    def test_a_run_keeps_the_profile_it_pinned_and_an_older_run_uses_the_built_in_one(self) -> None:
+        source = get_repo_profile("typescript_fullstack_v1").to_dict()
+        source["static_check"]["run"] = ["npm", "run", "check"]
+        changed = RepoProfile.from_dict(source)
+        payload = build_profile_snapshot(
+            project_profile_id="typescript_fullstack_v1",
+            target_remote="https://github.com/example/target.git",
+            target_base_branch="main",
+        ).to_dict()
+        pinned = ProfileSnapshotV1.from_dict({**payload, "repo_profile": source, "repo_profile_digest": changed.digest})
+        self.assertEqual(pinned.resolve_repo_profile(), changed)
+
+        older = {key: value for key, value in payload.items() if not key.startswith("repo_profile")}
+        restored = ProfileSnapshotV1.from_dict({**older, "version": "profile_snapshot_v2"})
+        self.assertEqual(restored.resolve_repo_profile(), get_repo_profile("typescript_fullstack_v1"))
+        self.assertEqual(restored.to_dict(), {**older, "version": "profile_snapshot_v2"})
+
+    def test_repo_profile_refuses_what_the_contract_does_not_name(self) -> None:
+        def changed(edit):
+            source = get_repo_profile("typescript_fullstack_v1").to_dict()
+            edit(source)
+            return source
+
+        RepoProfile.from_dict(changed(lambda row: None))
+        cases = {
+            "unknown key": lambda row: row.update(shell="npm ci && rm -rf /"),
+            "missing function": lambda row: row.pop("database"),
+            "command line instead of arguments": lambda row: row["static_check"].update(run="npm run typecheck"),
+            "folder outside the repo": lambda row: row["static_check"].update(cwd="../other"),
+            "no time limit": lambda row: row["static_check"].update(timeout=True),
+            "unknown placeholder": lambda row: row["app"]["processes"][0]["env"].update(TOKEN="{secret}"),
+            "placeholder outside its function": lambda row: row["static_check"].update(run=["tsc", "{report}"]),
+            "unit report has nowhere to go": lambda row: row["unit"].update(run_all=["npm", "test"]),
+            "one file cannot be selected": lambda row: row["unit"].update(run_file=row["unit"]["run_all"]),
+            "check takes a Harness stage name": lambda row: row["checks"][0].update(id="unit"),
+            "unknown need": lambda row: row["checks"][0].update(needs=["internet"]),
+            "nothing answers at the API address": lambda row: row["app"]["processes"].pop(0),
+        }
+        for name, edit in cases.items():
+            with self.subTest(name), self.assertRaises(HarnessError) as context:
+                RepoProfile.from_dict(changed(edit))
+            self.assertEqual(context.exception.error_code, "profile_registry_invalid")
 
     def test_profile_snapshot_rejects_registry_mismatch(self) -> None:
         snapshot = build_profile_snapshot(
@@ -296,7 +342,7 @@ class ProfileRegistryTests(unittest.TestCase):
             profile_status_metadata({"run_id": "run_profile", "profile_snapshot": snapshot.to_dict()}),
             {
                 "classification": "profiled",
-                "snapshot_version": "profile_snapshot_v2",
+                "snapshot_version": "profile_snapshot_v3",
                 "project_profile_id": "typescript_fullstack_v1",
                 "language_profile_id": "typescript_v1",
             },
@@ -349,6 +395,7 @@ class ProfileRegistryTests(unittest.TestCase):
             ["profile_snapshot.version"],
         )
         self.assertEqual(retired_contract_pins({**current, "profile_snapshot": {"version": "profile_snapshot_v2"}}), [])
+        self.assertEqual(retired_contract_pins({**current, "profile_snapshot": {"version": "profile_snapshot_v3"}}), [])
 
     def test_hoc_paused_design_keeps_continue_and_hides_legacy_restart(self) -> None:
         state = {

@@ -32,12 +32,12 @@ from ....agents.execution.turn import parse_test_disputes, parse_test_first, tur
 from ....repo_context.plan_facts import stage_entry_files
 from ....repo_context.providers import relative_import_closure
 from ....verification.registry import resolve_verification_stage_specs
-from ....verification.runner import missing_new_module
+from ....verification.unit_report import missing_new_module
 from ..report import test_first_report
 from ..agent_tools import finding_edits as hoc_finding_edits, turn_selfcheck as hoc_turn_selfcheck
 from .shared import _INTERRUPT, _Stopped, _TestFirstChecked, _now
 
-_CHECK_STAGES = {"typecheck", "unit", "api_database_integration", "service_health", "browser_e2e", "repository_e2e"}
+_CHECK_STAGES = {"typecheck", "unit", "api_database_integration", "service_health", "browser_e2e"}
 
 
 class _LockedTests:
@@ -259,7 +259,7 @@ class _LockedTests:
                 continue
             gate = self.ctx.gate_factory(unit_file=path)(root)
             status = (gate.unit_statuses or {}).get(path)
-            missing_new = status == "load_error" and missing_new_module(gate.summary, path, self.ctx.new_design_files)
+            missing_new = status == "load_error" and missing_new_module(gate.unresolved, self.ctx.new_design_files)
             matches = ((row["expect"] == "red" and not gate.ok and (status == "failed" or missing_new))
                        or (row["expect"] == "already_holds" and gate.ok and status == "passed"))
             if matches and gate.log_ref:
@@ -370,7 +370,7 @@ class _LockedTests:
             if isinstance(manifest, dict) and isinstance(manifest.get("name"), str):
                 names[manifest["name"]] = directory
         commands = [(argv, stage.cwd)
-                    for stage in resolve_verification_stage_specs(self.ctx.verification_policy, run_id=self.ctx.run_id)
+                    for stage in resolve_verification_stage_specs(self.ctx.verification_policy)
                     if stage.stage_id in _CHECK_STAGES
                     for argv in (stage.argv, *stage.additional_argv)]
         entries = stage_entry_files(commands, names, read_manifest=read_manifest)

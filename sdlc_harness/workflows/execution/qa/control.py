@@ -20,19 +20,15 @@ import secrets
 import shutil
 import threading
 
-from ....verification.registry import resolve_verification_stage_specs
 from ....core.process import run_bounded
 
 
-def seed_argv(verification_policy, *, run_id: str) -> list[str] | None:
-    """The profile's seed command: the first extra command of its `migrate_and_seed` stage (db:migrate, db:seed)."""
+def seed_argv(verification_policy) -> list[str] | None:
+    """The repo profile's seed command, or None when the repo has none."""
 
-    spec = next((item for item in resolve_verification_stage_specs(verification_policy, run_id=run_id)
-                 if item.stage_id == "migrate_and_seed"), None)
-    if spec is None or not spec.additional_argv:
-        return None
-    program = shutil.which(spec.additional_argv[0][0])
-    return [program, *spec.additional_argv[0][1:]] if program else None
+    seed = verification_policy.profile.database.seed
+    program = shutil.which(seed[0]) if seed else None
+    return [program, *seed[1:]] if program else None
 
 
 @contextmanager

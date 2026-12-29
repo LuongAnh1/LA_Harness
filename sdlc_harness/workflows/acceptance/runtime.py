@@ -34,7 +34,6 @@ from ...core.console import utf8_console
 from ...core.errors import HarnessError
 from ...profiles import read_profile_snapshot
 from ...verification.policy import verification_policy_for_state, verification_stage_policy_from_snapshot
-from ...verification.parallel_services import parallel_services_spec
 from ...verification.registry import resolve_verification_preparation_specs, resolve_verification_stage_specs
 from ...core.process import run_bounded
 from ...verification.runner import run_scoped_env
@@ -42,7 +41,7 @@ from ...workspaces.manager import unlink_directory_links
 from .self_check import case_check_ids, check_adapter, check_tests, output_paths
 from ..execution.qa.evidence import _ATTACHMENTS, _UX_ATTACHMENTS, _report_specs, _save_attachment, label_image
 from ..execution.qa.control import control_server, seed_argv
-from ..execution.qa.copies import _database, _resolve, _stop, _wait_up, pick_ports
+from ..execution.qa.copies import _database, _resolve, pick_ports, start_processes
 from ..execution.qa.runtime import EVIDENCE_TIMEOUT, _BROWSER_SLOT, qa_session, readonly_role
 
 API_FILE = "adapter/api.ts"
@@ -700,18 +699,14 @@ LEFT JOIN pg_namespace target_ns ON target_ns.oid = target.relnamespace
 WHERE source_ns.nspname = 'public' AND con.contype IN ('p', 'f')
 ORDER BY source.relname, con.contype, con.conname
 """
-# Only project-profile fixture fields are exported, and only from a freshly seeded copy.
-_SEED_ACCOUNTS = {"typescript_fullstack_v1": ("User", ("username", "email"))}
 
 
 class Baseline:
     def __init__(self, root, store, run_id, policy, *, database_running=False):
         self.root, self.store, self.run_id = root, store, run_id
-        self.spec = parallel_services_spec(policy.project_profile_id)
-        self.stages = {spec.stage_id: spec for spec in resolve_verification_stage_specs(policy, run_id=run_id)}
-        self.seed = seed_argv(policy, run_id=run_id)
-        if self.spec is None or not {"database_ready", "migrate_and_seed"} <= self.stages.keys():
-            raise ValueError("The pinned profile has no acceptance API/database recipe")
+        self.app = policy.profile.app
+        self.stages = {spec.stage_id: spec for spec in resolve_verification_stage_specs(policy)}
+        self.seed = seed_argv(policy)
         ready = self.stages["database_ready"]
         self.scoped = {**dict(ready.fixed_env), **run_scoped_env(run_id)}
         if not database_running:
@@ -733,18 +728,12 @@ class Baseline:
 
     @contextmanager
     def application(self, *, artifact_prefix="acceptance"):
-        spec = self.spec
         with self.database() as (url, env), ExitStack() as stack:
             port, = pick_ports(self.run_id + ":acceptance", 1)
-            api_url = f"http://127.0.0.1:{port}"
-            log = self.store.artifact_path(self.run_id, f"{artifact_prefix}_api_{uuid4().hex}.log")
-            handle = stack.enter_context(log.open("wb"))
-            proc = subprocess.Popen(_resolve(spec.api_argv), cwd=self.root / spec.api_cwd, stdout=handle,
-                                    stderr=subprocess.STDOUT, env={**os.environ, **env, spec.api_host_env: "127.0.0.1",
-                                    spec.api_port_env: str(port), spec.api_origin_env: api_url, spec.api_database_env: url})
-            stack.callback(_stop, proc)
-            _wait_up(api_url + spec.api_health_path, proc, log)
-            yield api_url, url, env
+            values = self.app.values(api_port=port, web_port=port, database_url=url)  # no web page: the API is its own origin
+            start_processes(stack, self.root, self.app.api_processes, values, env=env, log_path=lambda name:
+                            self.store.artifact_path(self.run_id, f"{artifact_prefix}_{name}_{uuid4().hex}.log"))
+            yield values["api_url"], url, env
 
     def typecheck(self, lane, checks):
         typecheck(self.root, lane, checks)
@@ -820,7 +809,7 @@ def _baseline_worktree(canonical, sha, policy, run_id):
         root = Path(temp).resolve() / "baseline"
         git._git(canonical, "worktree", "add", "--detach", str(root), sha)
         try:
-            for prep in resolve_verification_preparation_specs(policy, run_id=run_id):
+            for prep in resolve_verification_preparation_specs(policy):
                 if (root / prep.trigger_path).is_file():
                     _must_run(root / prep.cwd, prep.argv, dict(prep.fixed_env), timeout=prep.timeout_seconds)
             yield root
@@ -852,7 +841,8 @@ def collect_baseline_facts(settings, store, run_id, state, base_sha):
             for row in baseline._database_rows(url, _COLUMNS_SQL):
                 tables.setdefault(row["table_name"], []).append(row["column_name"])
             keys = baseline._database_rows(url, _KEYS_SQL)
-            fixture = _SEED_ACCOUNTS.get(snapshot.project_profile_id)
+            # Only the profile's fixture fields are exported, and only from a freshly seeded copy.
+            fixture = policy.profile.database.sample_accounts
             if fixture:
                 table, fields = fixture
                 if set(fields) <= set(tables.get(table, ())):

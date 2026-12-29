@@ -50,7 +50,7 @@ def make_merge_gate(
             )
         report = "unit" in selected and any(
             spec.stage_id == "unit" and spec.result_report is not None
-            for spec in resolve_verification_stage_specs(verification_policy, run_id=run_id)
+            for spec in resolve_verification_stage_specs(verification_policy)
         )
         if not report and (unit_file is not None or allowed_red_unit_files or finding_unit_files or required_green_unit_files):
             raise HarnessError(
@@ -84,7 +84,8 @@ def make_merge_gate(
         if not report or set(stages) != selected or any(step is not unit for step in failed):
             return GateResult(ok and (not report or set(stages) == selected), stage, result.reason, log_ref)
         if unit_file is not None and unit.unit_load_error is not None:
-            return GateResult(False, "unit", unit.unit_load_error, log_ref, {unit_file: "load_error"})
+            return GateResult(False, "unit", unit.unit_load_error, log_ref, {unit_file: "load_error"},
+                              unit.unit_unresolved)
         if unit.unit_tests is None:
             return GateResult(False, "unit", unit.reason, log_ref)
 

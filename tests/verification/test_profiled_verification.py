@@ -15,13 +15,8 @@ import urllib.parse
 
 from sdlc_harness.core.errors import HarnessError
 from sdlc_harness.core.process import run_bounded
-from sdlc_harness.verification.policy import VerificationStagePolicy, build_verification_stage_policy
-from sdlc_harness.profiles import get_project_profile
-from sdlc_harness.verification.policy import (
-    BROWSER_STAGE_POLICY_VERSION,
-    RUNTIME_CLOSURE_STAGE_POLICY_VERSION,
-    build_verification_stage_policy_version,
-)
+from sdlc_harness.profiles import RepoProfile, get_repo_profile
+from sdlc_harness.verification.policy import VerificationStagePolicy
 from sdlc_harness.verification import (
     VerificationRunner,
     resolve_verification_preparation_specs,
@@ -79,16 +74,15 @@ class ProfiledVerificationTest(unittest.TestCase):
             ),
             encoding="utf-8",
         )
-        self.policy = build_verification_stage_policy(
-            project=get_project_profile("typescript_fullstack_v1")
-        )
+        self.policy = VerificationStagePolicy(get_repo_profile("typescript_fullstack_v1"))
+
     def tearDown(self) -> None:
         self.temp_dir.cleanup()
 
     def _stage_calls(self) -> int:
         return sum(1 + len(spec.additional_argv) for spec in resolve_verification_stage_specs(self.policy))
 
-    def test_registry_resolves_exact_order_and_rejects_drift(self) -> None:
+    def test_registry_resolves_the_profile_in_the_harness_order(self) -> None:
         preparations = resolve_verification_preparation_specs(self.policy)
         self.assertEqual(preparations[0].argv, ("npm", "ci"))
         self.assertEqual(
@@ -101,37 +95,27 @@ class ProfiledVerificationTest(unittest.TestCase):
         by_id = {item.stage_id: item for item in specs}
         self.assertEqual(by_id["typecheck"].argv, ("npm", "run", "typecheck"))
         self.assertEqual(by_id["unit"].argv, ("npm", "run", "test:unit"))
-        self.assertEqual(by_id["unit"].required_test_framework, "vitest")
+        self.assertEqual([stage for stage, item in by_id.items() if item.always_run], ["cleanup"])
         self.assertEqual(
-            by_id["unit"].machine_reporter_args,
-            ("--reporter=json", "--outputFile={report_path}"),
+            [stage for stage, item in by_id.items() if not item.run_scoped], ["typecheck", "unit", "frontend_build"],
         )
 
-        drifted = VerificationStagePolicy(
-            project_profile_id=self.policy.project_profile_id,
-            policy_version=self.policy.policy_version,
-            stage_ids=("unit", "typecheck"),
-        )
-        with self.assertRaises(HarnessError) as caught:
-            resolve_verification_stage_specs(drifted)
-        self.assertEqual(caught.exception.error_code, "verification_stage_policy_invalid")
+    def test_another_repo_runs_the_same_stages_with_its_own_commands(self) -> None:
+        source = self.policy.profile.to_dict()
+        source["static_check"] = {"run": ["tsc", "--noEmit"], "timeout": 7, "cwd": "apps", "env": {"STRICT": "1"}}
+        source["checks"] = [{"id": "lint", "run": ["npm", "run", "lint"], "timeout": 9}]
+        del source["generate"], source["database"]["seed"]
+        policy = VerificationStagePolicy(RepoProfile.from_dict(source))
 
-        unsupported = VerificationStagePolicy(
-            project_profile_id="unknown_profile_v1",
-            policy_version=self.policy.policy_version,
-            stage_ids=("typecheck", "unit"),
+        self.assertEqual([item.preparation_id for item in resolve_verification_preparation_specs(policy)], ["dependency_setup"])
+        by_id = {item.stage_id: item for item in resolve_verification_stage_specs(policy)}
+        self.assertEqual(
+            tuple(by_id), ("database_ready", "migrate_and_seed", "typecheck", "unit", "lint", "browser_e2e", "cleanup"),
         )
-        with self.assertRaises(HarnessError):
-            resolve_verification_stage_specs(unsupported)
-
-        wrong_version = VerificationStagePolicy(
-            project_profile_id=self.policy.project_profile_id,
-            policy_version="verification_stage_policy_v999",
-            stage_ids=self.policy.stage_ids,
-        )
-        with self.assertRaises(HarnessError):
-            resolve_verification_stage_specs(wrong_version)
-
+        check = by_id["typecheck"]
+        self.assertEqual((check.argv, check.cwd, check.timeout_seconds), (("tsc", "--noEmit"), "apps", 7))
+        self.assertEqual(check.fixed_env[-1], ("STRICT", "1"))
+        self.assertEqual(by_id["migrate_and_seed"].additional_argv, ())
 
     def test_runner_prepares_dependencies_once_per_lockfile(self) -> None:
         (self.target / "package-lock.json").write_text('{"lockfileVersion": 3}\n', encoding="utf-8")
@@ -525,61 +509,3 @@ class ProfiledVerificationTest(unittest.TestCase):
         scoped = next(call.kwargs["env"] for call in run.call_args_list if "DATABASE_URL" in call.kwargs["env"])
         for key in ("DATABASE_URL", "POSTGRES_PASSWORD"):
             self.assertNotIn(scoped[key], encoded)
-
-
-class LegacyPolicyRegistryTest(unittest.TestCase):
-    def setUp(self) -> None:
-        self.project = get_project_profile("typescript_fullstack_v1")
-
-    def test_closure_policy_order_ownership_and_registry(self) -> None:
-        self.policy = build_verification_stage_policy_version(project=self.project, policy_version=RUNTIME_CLOSURE_STAGE_POLICY_VERSION)
-        self.assertEqual(self.policy.policy_version, RUNTIME_CLOSURE_STAGE_POLICY_VERSION)
-        self.assertEqual(
-            self.policy.stage_ids,
-            (
-                "database_ready",
-                "migrate_and_seed",
-                "typecheck",
-                "unit",
-                "api_database_integration",
-                "frontend_build",
-                "service_health",
-                "runtime_probe",
-                "cleanup",
-            ),
-        )
-        ownership = self.policy.metadata()["stage_ownership"]
-        self.assertEqual(ownership["runtime_probe"], "harness_global")
-        self.assertEqual(
-            tuple(stage for stage, owner in ownership.items() if owner == "developer_intent"),
-            ("typecheck", "unit"),
-        )
-        self.assertNotIn("runtime_probe", self.project.verification_stage_ids)  # catalog untouched
-        specs = {spec.stage_id: spec for spec in resolve_verification_stage_specs(self.policy)}
-        self.assertEqual(specs["runtime_probe"].argv, ("npm", "run", "test:e2e"))
-        self.assertFalse(specs["runtime_probe"].developer_selectable)
-        self.assertTrue(specs["cleanup"].always_run)
-        self.assertIn("runtime_probe", self.policy.prompt_context()["stage_capabilities"])
-        # The implementation verification suite keeps browser_e2e where the closure suite has runtime_probe.
-        self.assertIn("browser_e2e", build_verification_stage_policy(project=self.project).stage_ids)
-
-    def test_browser_policy_order_ownership_and_registry(self) -> None:
-        self.policy = build_verification_stage_policy_version(project=self.project, policy_version=BROWSER_STAGE_POLICY_VERSION)
-        self.assertEqual(self.policy.policy_version, BROWSER_STAGE_POLICY_VERSION)
-        closure = build_verification_stage_policy_version(project=self.project, policy_version=RUNTIME_CLOSURE_STAGE_POLICY_VERSION).stage_ids
-        self.assertEqual(
-            self.policy.stage_ids, (*closure[:-2], "repository_e2e", "runtime_probe", "browser_capture", "cleanup")
-        )
-        self.assertEqual(self.policy.owner_for_stage("repository_e2e"), "harness_global")
-        self.assertEqual(self.policy.owner_for_stage("browser_capture"), "harness_global")
-        self.assertNotIn("browser_capture", self.project.verification_stage_ids)  # catalog untouched
-        specs = {spec.stage_id: spec for spec in resolve_verification_stage_specs(self.policy)}
-        self.assertEqual(specs["browser_capture"].argv, ("npm", "run", "test:e2e"))
-        self.assertFalse(specs["browser_capture"].developer_selectable)
-        self.assertEqual(specs["browser_capture"].report_kind, "playwright")
-        self.assertIn("browser_capture", self.policy.prompt_context()["stage_capabilities"])
-
-    def test_verification_prompt_context_states_active_stage_capabilities(self) -> None:
-        context = build_verification_stage_policy(project=self.project).prompt_context()
-        self.assertEqual(set(context["stage_capabilities"]), set(context["stage_ids"]))
-        self.assertIn("no DOM", context["stage_capabilities"]["unit"])

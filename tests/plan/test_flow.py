@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 from sdlc_harness.core.config import load_settings
 from sdlc_harness.core.errors import HarnessError
+from sdlc_harness.profiles import get_repo_profile
 from sdlc_harness.workers.answers import LlmCompletion
 from sdlc_harness.workers.phase import phase_worker, pin_phase_worker
 from sdlc_harness.workers.step_review import LlmStepReviewRequired
@@ -22,7 +23,7 @@ from sdlc_harness.repo_context.plan_facts import RepoFacts
 from sdlc_harness.workflows.plan import flow as flow
 from sdlc_harness.workflows.plan.workflow import HocPlanWorkflow
 from sdlc_harness.workspaces.manager import RunWorkspaceManager
-from tests._support import FIXTURES as TEST_FIXTURES
+from tests._support import FIXTURES as TEST_FIXTURES, bound_profile_snapshot
 from tests.plan.test_planner import with_tests
 from tests.workers.test_codex import phase_runner, phase_worktree
 
@@ -108,7 +109,7 @@ class PlanFlowTests(FlowCase):
     def run_flow(self, review: dict[str, object]):
         return flow.run_plan_graph(
             settings=self.settings, phase_worker_config=pin_phase_worker(self.settings), store=self.store, run_id=RUN_ID, design_trace=TRACE,
-            design_markdown="# Design\n", requirement_trace=REQUIREMENT, project_profile_id="typescript_fullstack_v1",
+            design_markdown="# Design\n", requirement_trace=REQUIREMENT, repo_profile=get_repo_profile("typescript_fullstack_v1"),
             k=3, step_review=review,
         )
 
@@ -158,7 +159,7 @@ class PlanFlowTests(FlowCase):
             flow.run_plan_graph(
                 settings=self.settings, phase_worker_config=pin_phase_worker(self.settings), store=self.store, run_id=RUN_ID, design_trace=trace,
                 design_markdown="# Design\n", requirement_trace=REQUIREMENT,
-                project_profile_id="typescript_fullstack_v1", k=3, step_review={"enabled": False},
+                repo_profile=get_repo_profile("typescript_fullstack_v1"), k=3, step_review={"enabled": False},
             )
         self.assertEqual(error.exception.error_code, "plan_graph_invalid")
         self.assertEqual(FakeWorker.calls, [])
@@ -181,7 +182,7 @@ class PlanWiringTests(FlowCase):
                 "current_phase": "design_review",
                 "design_opencode_flow": "design_markdown_v1",
                 "phase_worker_config": pin_phase_worker(self.settings),
-                "profile_snapshot": {"project_profile_id": "typescript_fullstack_v1"},
+                "profile_snapshot": bound_profile_snapshot(),
                 "approved_artifacts": {"requirement_trace": f"runtime/runs/{RUN_ID}/artifacts/requirement_trace_v1_r1.json"},
                 "latest_artifacts": {
                     "design_trace": f"runtime/runs/{RUN_ID}/artifacts/design_trace_v1_r1.json",

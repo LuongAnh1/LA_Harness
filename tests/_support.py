@@ -257,3 +257,16 @@ def create_fast_run_workspace(manager: object, *, run_id: str, state: dict[str, 
     manager._reconcile_state(record, state=state, force_write=profile_changed)
     return record
 
+
+def bound_profile_snapshot() -> dict[str, object]:
+    """What a new run's state pins once its worktree exists."""
+
+    from sdlc_harness.profiles import build_profile_snapshot, get_project_profile
+
+    project = get_project_profile("typescript_fullstack_v1")
+    return build_profile_snapshot(
+        project_profile_id=project.profile_id, target_remote="https://github.com/example/target.git", target_base_branch="main",
+    ).bind_workspace(
+        target_manifest_schema=project.target_manifest_schema, target_manifest_digest="sha256:" + "a" * 64, base_sha="b" * 40,
+        resolved_component_roots=tuple((item.component_id, item.editable_roots) for item in project.components),
+    ).to_dict()

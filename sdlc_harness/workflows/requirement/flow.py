@@ -36,12 +36,13 @@ from ...agents.requirement.trace import (
 from ...core.config import Settings
 from ...core.errors import HarnessError
 from ...events import event_scope, update_current_state
-from ...profiles.registry import DATABASE_SCHEMA_ROOT, get_language_profile, get_project_profile
+from ...profiles import get_language_profile
 from ...workers.answers import LlmCompletion
 from ...workers.phase import phase_worker
 from ...workers.step_review import ReviewableLlmClient
 from ...sources.fixtures import UseCaseSource
 from ...storage.runtime import RuntimeStore
+from ...verification.policy import verification_policy_for_state
 from ..manifest import pinned_prompt, write_phase_manifest
 from .. import phase_self_check
 
@@ -504,7 +505,7 @@ class _MarkdownFlow:
     ):
         self.store, self.run_id = store, run_id
         self.reviews, self.agent_answers = reviews, agent_answers
-        self.setup_default, self.project_profile_id = setup_default, settings.project_profile_id
+        self.setup_default = setup_default
         self.worker = phase_worker(settings, run_id=run_id, pin=phase_worker_config)
         # The Reviewer judges the Refiner's work, so it runs on the stronger evaluation model.
         self.review_worker = phase_worker(settings, run_id=run_id, pin=phase_worker_config, reviewer=True)
@@ -585,14 +586,15 @@ class _MarkdownFlow:
         """Ask the Refiner how to run this use case, then stop for the owner's choice."""
 
         current = self._settle_frame(_DRAFT_STAGE, rounds, draft_ref, check_input)
-        project = get_project_profile(self.project_profile_id)
+        profile = verification_policy_for_state(self.store.read_state(self.run_id), run_id=self.run_id).profile
+        schema_root = profile.database.schema_root
         route_presets = presets(self.setup_default)
         prompt = (
             self._template("requirement_run_setup.md")
             .replace("{{DRAFT_REF}}", draft_ref)
             .replace("{{SETTINGS}}", settings_table(route_presets))
             .replace("{{MAX_FILES}}", str(MAX_ONE_TURN_FILES))
-            .replace("{{SCHEMA_ROOT}}", DATABASE_SCHEMA_ROOT)
+            .replace("{{SCHEMA_ROOT}}", schema_root)
         )
         issues: list[str] = []
         try:
@@ -600,8 +602,8 @@ class _MarkdownFlow:
                 key="run_setup", prefix="requirement-run-setup", label="Requirement Refiner run setup",
                 file_prefix="run-setup", artifact_stem="requirement_run_setup", first_prompt=prompt, draft_ref=draft_ref,
                 checker=proposal_issues, error_code="run_setup_invalid", check_input={
-                    "presets": route_presets, "schema_root": DATABASE_SCHEMA_ROOT,
-                    "test_suffixes": list(get_language_profile(project.language_profile_id).test_suffixes),
+                    "presets": route_presets, "schema_root": schema_root,
+                    "test_suffixes": list(get_language_profile(profile.project.language_profile_id).test_suffixes),
                 },
             )
         except HarnessError as exc:
