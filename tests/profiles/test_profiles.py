@@ -312,11 +312,30 @@ class ProfileRegistryTests(unittest.TestCase):
             "a port that is no port": lambda row: row["browser_tests"]["ports"].update(web_port=0),
             "a port under another name": lambda row: row["browser_tests"].update(ports={"api": 3001, "web": 4173}),
             "a test name without a dot": lambda row: row["unit"].update(suffixes=["test.ts"]),
+            "a function that is neither used nor excused": lambda row: row.update(generate={"status": "later", "reason": "x"}),
+            "an excuse without a reason": lambda row: row.update(generate={"status": "not_needed", "reason": ""}),
+            "a check that needs a database the repo lacks": lambda row: row.update(database={"status": "missing", "reason": "x"}),
+            "an adapter without its code": lambda row: row["unit"].update(adapter="mine.py"),
+            "code for a built-in adapter": lambda row: row["unit"].update(adapter_source="print(1)"),
+            "an adapter outside the profile's folder": lambda row: row["unit"].update(adapter="../mine.py", adapter_source="print(1)"),
+            "a sample whose test cannot be found again": lambda row: row["unit"]["samples"].update(failed="test('x')"),
+            "evidence outside the repo": lambda row: row["unit"].update(evidence=["../notes.md"]),
         }
         for name, edit in cases.items():
             with self.subTest(name), self.assertRaises(HarnessError) as context:
                 RepoProfile.from_dict(changed(edit))
             self.assertEqual(context.exception.error_code, "profile_registry_invalid")
+
+    def test_a_profile_that_lacks_a_function_reads_but_cannot_start_a_run(self) -> None:
+        source = get_repo_profile("typescript_fullstack_v1").to_dict()
+        source["browser_tests"] = {"status": "missing", "reason": "The repo has no browser tests."}
+        profile = RepoProfile.from_dict(source)
+        self.assertEqual((profile.browser_tests, profile.missing_for_run), (None, ("browser_tests",)))
+        self.assertNotIn("browser_e2e", profile.stage_ids)
+        payload = build_profile_snapshot(project_profile_id="typescript_fullstack_v1",
+                                         target_remote="https://github.com/example/target.git", target_base_branch="main").to_dict()
+        with self.assertRaisesRegex(HarnessError, "browser_tests"):
+            ProfileSnapshotV1.from_dict({**payload, "repo_profile": source, "repo_profile_digest": profile.digest})
 
     def test_profile_snapshot_rejects_registry_mismatch(self) -> None:
         snapshot = build_profile_snapshot(

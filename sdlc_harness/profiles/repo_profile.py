@@ -22,11 +22,20 @@ Ba mục còn lại nói về file trong repo, và được đưa vào `ProjectP
 
 Lệnh có thể chứa chỗ trống như `{api_port}`. Harness điền giá trị thật ngay trước khi chạy, bằng hàm `fill`.
 
+Repo không có một việc nào đó thì mục đó ghi lý do, thay cho câu lệnh:
+
+    "generate": {"status": "not_needed", "reason": "Repo không sinh mã."}
+    "browser_tests": {"status": "missing", "reason": "Repo chưa có test trình duyệt."}
+
+Mỗi mục có lệnh được kèm `evidence`: các file trong repo cho thấy lệnh đó đúng, ví dụ ["package.json"].
+
 File gồm ba phần:
 
     1. Các class: mỗi mục của hồ sơ có những gì
-    2. `RepoProfile.from_dict`: đọc JSON thành các class đó
+    2. `RepoProfile.from_dict`: đọc JSON thành các class đó. `load_repo_profile` đọc từ file
     3. Các hàm `_...` ở cuối: kiểm từng mục, sai là từ chối cả hồ sơ
+
+Hồ sơ đúng mẫu chưa chắc đã chạy được. Lệnh `check-repo-profile` (`workflows/repo_profile/`) chạy thử để biết.
 """
 
 from __future__ import annotations
@@ -35,6 +44,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 import hashlib
 import json
+from pathlib import Path
 import re
 from typing import Any
 
@@ -53,6 +63,19 @@ _PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")  # một chỗ trống, ví dụ {ap
 _APP_PORTS = frozenset({"api_port", "web_port"})
 _APP_VALUES = _APP_PORTS | {"api_url", "web_url", "database_url", "out_dir"}
 _DATABASE_VALUES = frozenset({"database_url"})
+# Các việc trong hồ sơ. Run cần đủ sáu việc trong `RUN_FUNCTIONS`; hai việc còn lại tùy repo.
+RUN_FUNCTIONS = ("install", "static_check", "unit", "database", "app", "browser_tests")
+FUNCTIONS = ("install", "generate", "static_check", "unit", "database", "checks", "app", "browser_tests")
+# Các file unit test mẫu mà hồ sơ phải kèm, để thử xem báo cáo có được đọc đúng không (xem `UnitTests.samples`).
+SAMPLE_KINDS = ("passed", "failed", "skipped", "syntax", "missing_file", "setup", "empty")
+
+
+@dataclass(frozen=True)
+class Absent:
+    """Một việc mà hồ sơ khai là repo không có."""
+
+    status: str  # "not_needed": repo không cần; "missing": repo cần nhưng chưa làm được
+    reason: str
 
 
 @dataclass(frozen=True)
@@ -81,9 +104,14 @@ class UnitTests:
     command: Command  # chạy bình thường, chỉ cần biết đạt hay hỏng
     run_all: tuple[str, ...]  # chạy tất cả và ghi báo cáo vào {report}
     run_file: tuple[str, ...]  # chạy một file {file} và ghi báo cáo vào {report}
-    adapter: str  # tên bộ đọc báo cáo trong `verification/unit_report.py`, ví dụ "vitest"
+    adapter: str  # bộ đổi báo cáo: tên bộ có sẵn trong `verification/unit_report.py`, ví dụ "vitest", hoặc tên file .py
     suffixes: tuple[str, ...]  # đuôi tên file unit test, ví dụ ".test.ts"
     needs_database: bool  # True thì Harness dựng một database riêng cho mỗi lần chạy unit test
+    adapter_source: str | None = None  # nội dung file .py ở trên; chạy trong sandbox. Bộ có sẵn thì None
+    sample_folder: str | None = None  # thư mục đặt các file mẫu khi thử, ví dụ "apps/api/src"
+    # Mã nguồn của từng file mẫu, theo tên ở SAMPLE_KINDS. Harness thay {name} bằng tên test ngẫu nhiên, và thay
+    # {missing} bằng tên một file không tồn tại, ví dụ: import { x } from "./{missing}";
+    samples: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -182,7 +210,10 @@ def fill(text: str, values: Mapping[str, str]) -> str:
 
 @dataclass(frozen=True)
 class RepoProfile:
-    """Toàn bộ hồ sơ của một repo, đã kiểm xong."""
+    """Toàn bộ hồ sơ của một repo, đã kiểm xong.
+
+    Việc nào repo không có thì mục đó là None và nằm trong `absent`. Hồ sơ thiếu việc mà run cần (`missing_for_run`) vẫn
+    lưu và kiểm được, nhưng không tạo được run."""
 
     project: ProjectProfile  # các phần của repo, file cấm sửa, thứ tự các bước kiểm
     install: Preparation
@@ -194,6 +225,8 @@ class RepoProfile:
     app: App
     browser_tests: BrowserTests
     source: str  # chính hồ sơ này ở dạng chữ JSON; run lưu lại để về sau vẫn chạy đúng bản cũ
+    absent: tuple[tuple[str, Absent], ...] = ()  # các việc repo không có, kể cả "database.seed"
+    evidence: tuple[tuple[str, tuple[str, ...]], ...] = ()  # việc nào dựa vào file nào của repo
 
     @classmethod
     def from_dict(cls, value: object) -> "RepoProfile":
@@ -205,12 +238,16 @@ class RepoProfile:
             raise _invalid("Repo profile must be a JSON object.") from exc
         # Đọc lại từ chữ JSON đã xếp khóa theo thứ tự, để hồ sơ lấy từ run cũ ra giống hệt hồ sơ lúc lưu.
         row = _object(json.loads(source), "profile", {
-            "schema", "id", "language", "components", "protected_paths", "required_paths", "install", "static_check",
-            "unit", "database", "app", "browser_tests",
+            "schema", "id", "language", "components", "protected_paths", "required_paths", *RUN_FUNCTIONS,
         }, {"generate", "checks"})
         if row["schema"] != REPO_PROFILE_SCHEMA_VERSION:
             raise _invalid(f"Unsupported repo profile schema: {row['schema']!r}")
+        absent = _take_absent(row, FUNCTIONS)
+        if isinstance(row.get("database"), dict):
+            absent += tuple((f"database.{name}", item) for name, item in _take_absent(row["database"], ("seed",)))
+        evidence = _take_evidence(row)
         checks = tuple(_check(item) for item in _list(row.get("checks", []), "checks"))
+        database_stages = ("database_ready", "migrate_and_seed") if "database" in row else ()
         project = ProjectProfile(
             profile_id=row["id"],
             schema_version="project_profile_v1",
@@ -224,21 +261,32 @@ class RepoProfile:
             required_paths=_strings(row["required_paths"], "required_paths"),
             # Thứ tự chạy, giống nhau cho mọi repo. Các bước kiểm riêng đứng giữa unit test và test trình duyệt.
             # Bước kiểm riêng đặt trùng tên một bước có sẵn thì ProjectProfile báo lỗi.
-            verification_stage_ids=("dependency_setup", "database_ready", "migrate_and_seed", "typecheck", "unit",
-                                    *(check.check_id for check in checks), "browser_e2e", "cleanup"),
+            verification_stage_ids=("dependency_setup", *database_stages, *(("typecheck",) if "static_check" in row else ()),
+                                    *(("unit",) if "unit" in row else ()), *(check.check_id for check in checks),
+                                    *(("browser_e2e",) if "browser_tests" in row else ()),
+                                    *(("cleanup",) if database_stages else ())),
         )
-        return cls(
+
+        def read(name, parse, *context):
+            return parse(row[name], *context) if name in row else None
+
+        profile = cls(
             project=project,
-            install=_preparation(row["install"], "install"),
-            generate=_preparation(row["generate"], "generate") if "generate" in row else None,
-            static_check=_command(row["static_check"], "static_check"),
-            unit=_unit(row["unit"]),
-            database=_database(row["database"]),
+            install=read("install", _preparation, "install"),
+            generate=read("generate", _preparation, "generate"),
+            static_check=read("static_check", _command, "static_check"),
+            unit=read("unit", _unit),
+            database=read("database", _database),
             checks=checks,
-            app=_app(row["app"]),
-            browser_tests=_browser_tests(row["browser_tests"], project),
+            app=read("app", _app),
+            browser_tests=read("browser_tests", _browser_tests, project),
             source=source,
+            absent=absent,
+            evidence=evidence,
         )
+        if profile.database is None and (any(check.needs_database for check in checks) or profile.unit and profile.unit.needs_database):
+            raise _invalid("Repo profile needs a database that it does not describe.")
+        return profile
 
     def to_dict(self) -> dict[str, Any]:
         return json.loads(self.source)
@@ -248,6 +296,12 @@ class RepoProfile:
         """Dấu SHA-256 của hồ sơ, để phát hiện hồ sơ lưu trong run bị sửa."""
 
         return "sha256:" + hashlib.sha256(self.source.encode("utf-8")).hexdigest()
+
+    @property
+    def missing_for_run(self) -> tuple[str, ...]:
+        """Các việc run cần mà hồ sơ chưa có. Rỗng thì mới tạo được run."""
+
+        return tuple(name for name in RUN_FUNCTIONS if getattr(self, name) is None)
 
     @property
     def test_suffixes(self) -> tuple[str, ...]:
@@ -262,7 +316,49 @@ class RepoProfile:
         return self.project.verification_stage_ids[1:]
 
 
+def load_repo_profile(path: Path) -> RepoProfile:
+    """Đọc hồ sơ từ file JSON.
+
+    Bộ đổi báo cáo viết bằng Python nằm cạnh file này. Nội dung của nó được chép vào hồ sơ, để run chỉ phải ghim một
+    thứ và không bị đổi khi file bộ đổi đổi."""
+
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+        unit = value.get("unit") if isinstance(value, dict) else None
+        if isinstance(unit, dict) and str(unit.get("adapter")).endswith(".py"):
+            unit["adapter_source"] = path.with_name(str(unit["adapter"])).read_text(encoding="utf-8")
+    except (OSError, ValueError) as exc:
+        raise _invalid(f"Could not read the repo profile {path.name}: {exc}") from exc
+    return RepoProfile.from_dict(value)
+
+
 # Các hàm kiểm bên dưới. `name` là tên mục, chỉ để câu báo lỗi nói rõ sai ở đâu.
+
+
+def _take_absent(row: dict[str, Any], names: tuple[str, ...]) -> tuple[tuple[str, Absent], ...]:
+    """Lấy ra khỏi `row` các việc được khai là không có, để phần còn lại chỉ gồm các việc có lệnh."""
+
+    absent = []
+    for name in names:
+        if isinstance(row.get(name), dict) and "status" in row[name]:
+            item = _object(row.pop(name), name, {"status", "reason"})
+            if item["status"] not in ("not_needed", "missing"):
+                raise _invalid(f"Repo profile {name}.status must be not_needed or missing: {item['status']!r}")
+            absent.append((name, Absent(item["status"], _text(item["reason"], f"{name}.reason"))))
+    return tuple(absent)
+
+
+def _take_evidence(row: dict[str, Any]) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """Lấy khóa `evidence` ra khỏi từng việc. `checks` là danh sách nên gộp chung các file của mọi bước."""
+
+    evidence = []
+    for name in FUNCTIONS:
+        items = row.get(name)
+        paths = [path for item in (items if isinstance(items, list) else [items]) if isinstance(item, dict) and "evidence" in item
+                 for path in _strings(item.pop("evidence"), f"{name}.evidence")]
+        if paths:
+            evidence.append((name, tuple(dict.fromkeys(_require_repo_path(path, field_name=f"{name}.evidence") for path in paths))))
+    return tuple(evidence)
 
 
 def _object(value: object, name: str, required: set[str] | None = None, optional: set[str] = frozenset()) -> dict[str, Any]:
@@ -345,14 +441,38 @@ def _needs_database(row: dict[str, Any], name: str) -> bool:
 
 
 def _unit(value: object) -> UnitTests:
-    command = _command(value, "unit", extra={"run_all", "run_file", "adapter", "suffixes"}, optional={"needs"})
+    command = _command(value, "unit", extra={"run_all", "run_file", "adapter", "suffixes"},
+                       optional={"needs", "adapter_source", "samples"})
     run_all = _strings(value["run_all"], "unit.run_all", frozenset({"report"}))
     run_file = _strings(value["run_file"], "unit.run_file", frozenset({"report", "file"}))
     if "{report}" not in "".join(run_all) or not all(slot in "".join(run_file) for slot in ("{report}", "{file}")):
         raise _invalid("Repo profile unit must place {report} in run_all and run_file, and {file} in run_file.")
-    return UnitTests(command=command, run_all=run_all, run_file=run_file,
-                     adapter=_require_identifier(value["adapter"], field_name="unit.adapter"),
-                     suffixes=_suffixes(value, "unit.suffixes"), needs_database=_needs_database(value, "unit"))
+    adapter, source = value["adapter"], value.get("adapter_source")
+    if isinstance(adapter, str) and re.fullmatch(r"[a-z][a-z0-9_]*\.py", adapter):
+        if not isinstance(source, str) or not source.strip():
+            raise _invalid(f"Repo profile unit.adapter_source must hold the code of {adapter}.")
+    elif source is not None:
+        raise _invalid("Repo profile unit.adapter_source belongs to an adapter that is a .py file.")
+    else:
+        _require_identifier(adapter, field_name="unit.adapter")
+    folder, samples = _samples(value["samples"]) if "samples" in value else (None, ())
+    return UnitTests(command=command, run_all=run_all, run_file=run_file, adapter=adapter, adapter_source=source,
+                     suffixes=_suffixes(value, "unit.suffixes"), needs_database=_needs_database(value, "unit"),
+                     sample_folder=folder, samples=samples)
+
+
+def _samples(value: object) -> tuple[str, tuple[tuple[str, str], ...]]:
+    """Các file unit test mẫu. Mã nguồn có dấu ngoặc nhọn riêng của nó, nên chỉ kiểm hai chỗ trống Harness thay."""
+
+    row = _object(value, "unit.samples", {"folder", *SAMPLE_KINDS})
+    for kind in SAMPLE_KINDS:
+        if not isinstance(row[kind], str) or not row[kind].strip():
+            raise _invalid(f"Repo profile unit.samples.{kind} must be the text of a test file.")
+        slot = {"passed": "{name}", "failed": "{name}", "skipped": "{name}", "missing_file": "{missing}"}.get(kind, "")
+        if slot not in row[kind]:
+            raise _invalid(f"Repo profile unit.samples.{kind} must contain {slot}.")
+    return (_require_repo_path(row["folder"], field_name="unit.samples.folder"),
+            tuple((kind, row[kind]) for kind in SAMPLE_KINDS))
 
 
 def _database(value: object) -> Database:

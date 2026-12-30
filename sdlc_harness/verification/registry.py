@@ -10,6 +10,7 @@ Hồ sơ cho lệnh, thư mục, biến riêng và thời hạn. Tên bước, t
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 from pathlib import Path
 
 from ..profiles.repo_profile import Command, Preparation, UnitTests
@@ -39,6 +40,13 @@ PROFILED_FIXED_ENV = (
     ("NO_COLOR", "1"),
     ("FORCE_COLOR", "0"),
 )
+
+
+def allowed_environment() -> dict[str, str]:
+    """Các biến của máy mà lệnh của repo được thấy. Khóa API và cấu hình của Harness không nằm trong này."""
+
+    allowed = {key.casefold() for key in PROFILED_ENV_ALLOWLIST}
+    return {key: value for key, value in os.environ.items() if key.casefold() in allowed}
 
 
 @dataclass(frozen=True)
@@ -93,20 +101,27 @@ def resolve_verification_preparation_specs(policy: VerificationStagePolicy) -> t
 
 
 def resolve_verification_stage_specs(policy: VerificationStagePolicy) -> tuple[VerificationStageSpec, ...]:
-    """Mọi stage của run, đúng thứ tự `policy.stage_ids`."""
+    """Mọi stage của run, đúng thứ tự `policy.stage_ids`. Việc nào hồ sơ khai là không có thì không có stage."""
 
     def spec(stage_id: str, command: Command, **options: object) -> VerificationStageSpec:
         return VerificationStageSpec(stage_id=stage_id, **_command_fields(command), **options)
 
     profile, database = policy.profile, policy.profile.database
-    return (
-        spec("database_ready", _POSTGRES_UP, run_scoped=True),
-        # The seed runs twice: a second run on seeded data must also pass.
-        spec("migrate_and_seed", database.migrate, run_scoped=True,
-             additional_argv=(database.seed, database.seed) if database.seed else ()),
-        spec("typecheck", profile.static_check),
-        spec("unit", profile.unit.command, result_report=profile.unit, run_scoped=profile.unit.needs_database),
-        *(spec(check.check_id, check.command, run_scoped=check.needs_database) for check in profile.checks),
-        spec("browser_e2e", profile.browser_tests.command, run_scoped=True),
-        spec("cleanup", _POSTGRES_DOWN, run_scoped=True, always_run=True),
-    )
+    stages = []
+    if database:
+        stages += [
+            spec("database_ready", _POSTGRES_UP, run_scoped=True),
+            # The seed runs twice: a second run on seeded data must also pass.
+            spec("migrate_and_seed", database.migrate, run_scoped=True,
+                 additional_argv=(database.seed, database.seed) if database.seed else ()),
+        ]
+    if profile.static_check:
+        stages.append(spec("typecheck", profile.static_check))
+    if profile.unit:
+        stages.append(spec("unit", profile.unit.command, result_report=profile.unit, run_scoped=profile.unit.needs_database))
+    stages += [spec(check.check_id, check.command, run_scoped=check.needs_database) for check in profile.checks]
+    if profile.browser_tests:
+        stages.append(spec("browser_e2e", profile.browser_tests.command, run_scoped=database is not None))
+    if database:
+        stages.append(spec("cleanup", _POSTGRES_DOWN, run_scoped=True, always_run=True))
+    return tuple(stages)

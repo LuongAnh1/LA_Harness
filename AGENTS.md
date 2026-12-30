@@ -203,7 +203,7 @@ mới phải được xếp tầng trong `_LAYERS`.
     (S3), `integration.py` (S4), `final_review.py` (S5), `qa/stage.py` (SQ), `ux/stage.py` (SU), `checkpoint.py` (S6),
     `report.py`; `engine/` máy dùng chung (`shared.py`, `journal.py`, `turns.py`, `locked_tests.py`, `e2e.py`,
     `merge_queue.py`, `merge_gate.py`, `agent_state.py`); `agent_tools/` công cụ đưa cho agent; `acceptance/` (SA);
-    `assets/` (script chép vào H).
+    `repo_profile/` (lệnh `check-repo-profile`: đối chiếu, chạy thử, thử sai một hồ sơ repo); `assets/` (script chép vào H).
   - `application/` (command, settings, dispatch dùng chung cho CLI/HTTP; `action_specs.py`; `ApplicationService(commands=…)`
     nhận lệnh đăng ký từ ngoài như `sync-run`); `cli.py` (`python -m sdlc_harness.cli`).
 - **`sdlc_sync/`**: đồng bộ checkpoint Jira/Confluence, chỉ hiểu artifact của run H-API cũ (run H-OC nhận

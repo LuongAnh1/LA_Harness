@@ -26,7 +26,7 @@ from uuid import uuid4
 
 from ....core.errors import HarnessError
 from ....profiles.repo_profile import App, AppProcess, fill
-from ....verification.registry import resolve_verification_stage_specs
+from ....verification.registry import allowed_environment, resolve_verification_stage_specs
 from ....core.process import kill_process_tree, run_bounded
 from ....verification.runner import VerificationRunner, run_scoped_env
 from ..engine.e2e import database_client, sandbox_browsers
@@ -143,7 +143,7 @@ def start_processes(stack: ExitStack, root: Path, processes: tuple[AppProcess, .
         handle = stack.enter_context(log.open("wb"))
         process = subprocess.Popen(_resolve(tuple(fill(arg, values) for arg in item.run)), cwd=root / item.cwd,
                                    stdout=handle, stderr=subprocess.STDOUT,
-                                   env={**os.environ, **env, **{key: fill(value, values) for key, value in item.env}})
+                                   env={**allowed_environment(), **env, **{key: fill(value, values) for key, value in item.env}})
         stack.callback(_stop, process)
         _wait_up(fill(item.ready, values), process, log)
         started.append(process)
@@ -161,7 +161,7 @@ def start_app(stack: ExitStack, root: Path, app: App, *, name: str, env: dict[st
         built = run_bounded(
             _resolve(tuple(fill(arg, values) for arg in app.build.run)), cwd=str(root / app.build.cwd),
             timeout=app.build.timeout,
-            env={**os.environ, **env, **{key: fill(value, values) for key, value in app.build.env}},
+            env={**allowed_environment(), **env, **{key: fill(value, values) for key, value in app.build.env}},
         )
         if built.returncode:
             raise _failure(f"The web build for {name} failed: {(built.stderr or built.stdout or '')[-600:]}")

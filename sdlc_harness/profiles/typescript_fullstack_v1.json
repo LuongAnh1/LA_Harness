@@ -45,7 +45,8 @@
     "run": ["npm", "ci"],
     "timeout": 300,
     "trigger": "package-lock.json",
-    "inputs": ["package-lock.json"]
+    "inputs": ["package-lock.json"],
+    "evidence": ["package-lock.json"]
   },
   "generate": {
     "run": ["npm", "run", "db:generate"],
@@ -56,11 +57,13 @@
       "packages/db/package.json",
       "packages/db/prisma/schema.prisma",
       "packages/db/prisma7.config.ts"
-    ]
+    ],
+    "evidence": ["package.json", "packages/db/package.json"]
   },
   "static_check": {
     "run": ["npm", "run", "typecheck"],
-    "timeout": 120
+    "timeout": 120,
+    "evidence": ["package.json", "tsconfig.json"]
   },
   "unit": {
     "run": ["npm", "run", "test:unit"],
@@ -74,7 +77,18 @@
       "--reporter=default", "--reporter=json", "--outputFile.json={report}", "{file}"
     ],
     "adapter": "vitest",
-    "suffixes": [".test.ts", ".test.tsx"]
+    "suffixes": [".test.ts", ".test.tsx"],
+    "evidence": ["package.json", "vitest.config.ts"],
+    "samples": {
+      "folder": "apps/api/src",
+      "passed": "import { expect, test } from \"vitest\";\n\ntest(\"{name}\", () => {\n  expect(1).toBe(1);\n});\n",
+      "failed": "import { expect, test } from \"vitest\";\n\ntest(\"{name}\", () => {\n  expect(1).toBe(2);\n});\n",
+      "skipped": "import { expect, test } from \"vitest\";\n\ntest.skip(\"{name}\", () => {\n  expect(1).toBe(1);\n});\n",
+      "syntax": "import { expect, test } from \"vitest\";\n\ntest(\"{name}\", () => {\n  expect(1).toBe(1);\n",
+      "missing_file": "import { expect, test } from \"vitest\";\n\nimport { value } from \"./{missing}\";\n\ntest(\"{name}\", () => {\n  expect(value).toBe(1);\n});\n",
+      "setup": "import { beforeAll, expect, test } from \"vitest\";\n\nbeforeAll(() => {\n  throw new Error(\"setup failed\");\n});\n\ntest(\"{name}\", () => {\n  expect(1).toBe(1);\n});\n",
+      "empty": "export const nothing = 1;\n"
+    }
   },
   "database": {
     "image": "postgres:17.11-alpine3.24",
@@ -83,18 +97,21 @@
     "seed": ["npm", "run", "db:seed"],
     "schema_root": "packages/db/prisma",
     "schema_suffixes": [".prisma", ".sql"],
-    "sample_accounts": {"table": "User", "fields": ["username", "email"]}
+    "sample_accounts": {"table": "User", "fields": ["username", "email"]},
+    "evidence": ["packages/db/package.json", "packages/db/prisma7.config.ts"]
   },
   "checks": [
-    {"id": "api_database_integration", "run": ["npm", "run", "db:smoke"], "timeout": 180, "needs": ["database"]},
-    {"id": "frontend_build", "run": ["npm", "run", "build:web"], "timeout": 180},
-    {"id": "service_health", "run": ["npm", "run", "verify:bootstrap"], "timeout": 120, "needs": ["database"]}
+    {"id": "api_database_integration", "run": ["npm", "run", "db:smoke"], "timeout": 180, "needs": ["database"],
+     "evidence": ["package.json"]},
+    {"id": "frontend_build", "run": ["npm", "run", "build:web"], "timeout": 180, "evidence": ["package.json"]},
+    {"id": "service_health", "run": ["npm", "run", "verify:bootstrap"], "timeout": 120, "needs": ["database"],
+     "evidence": ["package.json", ".sdlc/verify-bootstrap.mjs"]}
   ],
   "app": {
     "api_url": "http://127.0.0.1:{api_port}",
     "web_url": "http://127.0.0.1:{web_port}",
     "build": {
-      "run": ["npx", "vite", "build", "--config", "vite.config.ts", "--outDir", "{out_dir}", "--emptyOutDir"],
+      "run": ["npx", "--no-install", "vite", "build", "--config", "vite.config.ts", "--outDir", "{out_dir}", "--emptyOutDir"],
       "cwd": "apps/web",
       "env": {"VITE_API_BASE_URL": "{api_url}"},
       "timeout": 300
@@ -114,13 +131,14 @@
       {
         "name": "web",
         "run": [
-          "npx", "vite", "preview", "--config", "vite.config.ts", "--host", "127.0.0.1",
+          "npx", "--no-install", "vite", "preview", "--config", "vite.config.ts", "--host", "127.0.0.1",
           "--port", "{web_port}", "--strictPort", "--outDir", "{out_dir}"
         ],
         "cwd": "apps/web",
         "ready": "{web_url}"
       }
-    ]
+    ],
+    "evidence": ["package.json", "apps/api/package.json", "apps/web/package.json", "apps/web/vite.config.ts"]
   },
   "browser_tests": {
     "run": ["npm", "run", "test:e2e"],
@@ -128,6 +146,7 @@
     "folder": "tests/e2e",
     "config": "playwright.config.ts",
     "suffixes": [".spec.ts", ".spec.tsx"],
-    "ports": {"api_port": 3001, "web_port": 4173}
+    "ports": {"api_port": 3001, "web_port": 4173},
+    "evidence": ["package.json", "playwright.config.ts"]
   }
 }

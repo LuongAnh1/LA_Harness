@@ -26,6 +26,7 @@ from ..workflows.retirement import (
     require_run_command_allowed,
 )
 from ..profiles import read_profile_snapshot
+from ..profiles.repo_profile import load_repo_profile
 from ..workflows.retirement import require_active_run_contracts
 from ..sources.fixtures import source_ref_for
 from ..sources.jira import jira_source_ref_for
@@ -41,6 +42,7 @@ from ..workflows.plan.workflow import HocPlanWorkflow
 from ..workflows.requirement.workflow import HocRequirementWorkflow
 from ..workflows.execution.workflow import HocExecutionWorkflow
 from ..workflows.preview import run_preview
+from ..workflows.repo_profile.check import check_repo_profile
 from ..workflows.run_closing import cancel_run, reopen_run
 from ..workflows.workspace_cleanup import WorkspaceCleanupWorkflow
 
@@ -308,6 +310,10 @@ class ApplicationService:
                             reason=self._optional_text(command, "reason"),
                             restart_step=command.arguments.get("restart_step"),
                             restart_baseline=command.arguments.get("restart_baseline", False))
+        if name == "check-repo-profile":
+            return check_repo_profile(settings, repo=Path(self._required_text(command, "repo")),
+                                      profile=load_repo_profile(Path(self._required_text(command, "profile"))),
+                                      ref=self._required_text(command, "ref"))
         if name in self.commands:
             run_id = self._required_text(command, "run_id")
             if state is None:

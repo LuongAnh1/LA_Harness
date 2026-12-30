@@ -13,7 +13,6 @@ from contextlib import nullcontext
 from dataclasses import dataclass, replace
 import hashlib
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -26,14 +25,14 @@ from ..core.process import run_bounded
 from ..profiles.repo_profile import Database, fill
 from .policy import VerificationStagePolicy
 from .registry import (
-    PROFILED_ENV_ALLOWLIST,
     VerificationPreparationSpec,
     VerificationStageSpec,
+    allowed_environment,
     resolve_verification_preparation_specs,
     resolve_verification_stage_specs,
 )
 from .seed_spec import seed_spec_environment
-from .unit_report import ADAPTERS, UnitResults, read_unit_report
+from .unit_report import ADAPTERS, UnitResults, check_unit_report, convert_unit_report
 
 MAX_OUTPUT_CHARS = 20000
 # Run-scoped database identity; Compose creates it and DATABASE_URL points at it.
@@ -66,6 +65,8 @@ class VerificationStageResult:
     unit_tests: dict[str, list[tuple[str, str]]] | None = None
     unit_load_error: str | None = None
     unit_unresolved: tuple[str, ...] = ()
+    # What the adapter reported file by file, also when the Harness then refused the report; not part of the artifact.
+    unit_files: tuple[dict[str, Any], ...] = ()
 
     def to_dict(self) -> dict[str, object]:
         payload: dict[str, object] = {
@@ -271,7 +272,7 @@ class VerificationRunner:
         for spec in specs:
             first_argv = spec.argv
             if spec.stage_id == "unit" and report_unit_tests:
-                if spec.result_report is None or spec.result_report.adapter not in ADAPTERS:
+                if spec.result_report is None or not (spec.result_report.adapter_source or spec.result_report.adapter in ADAPTERS):
                     raise HarnessError(
                         "verification_stage_policy_invalid", "The unit stage has no supported result report.", run_id=run_id,
                     )
@@ -420,14 +421,14 @@ class VerificationRunner:
                     item.stderr for item in completed_steps if item.stderr
                 )
                 verified_test_files: tuple[str, ...] = ()
-                unit = UnitResults()
+                unit, unit_files = UnitResults(), ()
                 report_error = ""
                 report_failure_kind = ""
                 if unit_evidence:
                     try:
-                        unit = read_unit_report(
-                            spec.result_report.adapter, report_path, target_root, completed.returncode, unit_file=unit_file,
-                        )
+                        unit_files = convert_unit_report(spec.result_report.adapter, report_path, target_root,
+                                                         source=spec.result_report.adapter_source)
+                        unit = check_unit_report(unit_files, completed.returncode, unit_file=unit_file)
                         report_error = unit.load_error or ""
                         verified_test_files = tuple(unit.tests or ())
                     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as exc:
@@ -462,6 +463,7 @@ class VerificationRunner:
                     unit_tests=unit.tests,
                     unit_load_error=unit.load_error,
                     unit_unresolved=unit.unresolved,
+                    unit_files=unit_files,
                 )
             finally:
                 if report_directory is not None:
@@ -508,8 +510,7 @@ def _profiled_verification_env(
     database_name: str = _RUN_DATABASE_NAME,
     extra_env: dict[str, str] | None = None,
 ) -> dict[str, str]:
-    allowed = {key.casefold() for key in PROFILED_ENV_ALLOWLIST}
-    env = {key: value for key, value in os.environ.items() if key.casefold() in allowed}
+    env = allowed_environment()
     env.update(dict(spec.fixed_env))
     env.update(extra_env or {})
     if run_id and isinstance(spec, VerificationStageSpec) and spec.run_scoped:
@@ -552,9 +553,8 @@ def _stage_env_keys(
 ) -> dict[str, object]:
     """Record fixed environment values and the names of inherited, run-scoped and seed keys."""
 
-    allowed = {key.casefold() for key in PROFILED_ENV_ALLOWLIST}
     return {
-        "inherited": sorted(key for key in os.environ if key.casefold() in allowed),
+        "inherited": sorted(allowed_environment()),
         "fixed": dict(spec.fixed_env),
         "run_scoped": (
             sorted(run_scoped_env(run_id, database)) if run_id and spec.run_scoped else []

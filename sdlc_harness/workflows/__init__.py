@@ -7,6 +7,7 @@ stage, mỗi stage nằm trong module riêng của `execution/`. `acceptance/` c
 nghiệm thu song song khi được bật. Các script dùng chung nằm trong `assets/`.
 `retirement.py` giới hạn lệnh cho run dùng hợp đồng đã ngừng hỗ trợ.
 `preview.py` mở web của run đang nghỉ trên database riêng để chủ dự án dùng thử.
+`repo_profile/` chạy thử một hồ sơ repo trước khi cho run dùng.
 `requirement/gaps.py` lập và lưu báo cáo khoảng trống của Requirement.
 `requirement/legacy_session.py` đọc session cho get-status của run H-API cũ.
 

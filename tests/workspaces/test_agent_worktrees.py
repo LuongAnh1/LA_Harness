@@ -564,7 +564,7 @@ def test_malformed_vitest_assertions_are_not_a_load_error(tmp_path):
         {"name": "src/a.test.ts", "status": "failed", "message": "sum is wrong", "assertionResults": {}},
     ]}), encoding="utf-8")
     with pytest.raises(ValueError):
-        unit_report.read_unit_report("vitest", report, tmp_path.resolve(), 1, unit_file="src/a.test.ts")
+        unit_report.convert_unit_report("vitest", report, tmp_path.resolve())
 
 
 def test_vitest_describe_suites_are_not_test_files(tmp_path):
@@ -584,4 +584,5 @@ def test_vitest_describe_suites_are_not_test_files(tmp_path):
             "assertionResults": [{"fullName": name, "status": status} for name, status in assertions],
         }],
     }), encoding="utf-8")
-    assert unit_report.read_unit_report("vitest", report, root.resolve(), 1).tests == {file: assertions}
+    files = unit_report.convert_unit_report("vitest", report, root.resolve())
+    assert unit_report.check_unit_report(files, 1).tests == {file: assertions}

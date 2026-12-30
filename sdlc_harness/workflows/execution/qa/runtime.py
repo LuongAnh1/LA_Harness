@@ -25,6 +25,7 @@ from ....agents.execution.qa import QA_CONFIG, QA_LOCAL, QA_SELF_CHECK
 from ....core.errors import HarnessError
 from ....core.process import run_bounded
 from ....profiles.repo_profile import BrowserTests
+from ....verification.registry import allowed_environment
 from ..engine.e2e import _npx, base_config, database_client, integration_e2e_session
 from .control import control_server, seed_argv
 
@@ -246,7 +247,7 @@ def run_evidence(root, *, store, run_id, verification_policy, extra_env=None):
                 "--retries=0", "--pass-with-no-tests"]
         try:
             result = run_bounded(argv, cwd=str(root), timeout=EVIDENCE_TIMEOUT,
-                                  env={**os.environ, **env, **(extra_env or {}),
+                                  env={**allowed_environment(), **env, **(extra_env or {}),
                                        "PLAYWRIGHT_JSON_OUTPUT_FILE": str(report)})
             return json.loads(report.read_text(encoding="utf-8")), result.returncode
         except (OSError, ValueError) as exc:
@@ -306,7 +307,7 @@ def calibrate_browser(root, env, *, probe=None, interval=0.5, timeout=180):
     try:
         result = run_bounded([_npx(_failure), "playwright", "test", "--config", config.relative_to(root).as_posix(),
                                "--reporter=line", f"--output={output.relative_to(root).as_posix()}"],
-                              cwd=str(root), timeout=timeout, env={**os.environ, **env})
+                              cwd=str(root), timeout=timeout, env={**allowed_environment(), **env})
     finally:
         stop.set()
         sampler.join(timeout=interval + 5)

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
+import shutil
 import signal
 import subprocess
 from typing import Callable
@@ -56,6 +58,20 @@ def run_bounded(
         kill_process_tree(process)
         raise
     return subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
+
+
+def find_codex() -> str | None:
+    """Codex CLI trên PATH, hoặc ở nơi bộ cài Windows đặt nó."""
+
+    executable = shutil.which("codex")
+    if executable:
+        return executable
+    local = os.environ.get("LOCALAPPDATA")
+    if local:
+        path = Path(local) / "Programs" / "OpenAI" / "Codex" / "bin" / "codex.exe"
+        if path.is_file():
+            return str(path)
+    return None
 
 
 def kill_process_group(pid: int) -> None:

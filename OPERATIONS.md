@@ -139,6 +139,7 @@ LA_Harness/
 │   │   │   ├── engine/          máy dùng chung: journal, gọi agent, gate, khóa test, e2e, merge queue
 │   │   │   └── agent_tools/     công cụ Harness đưa cho agent
 │   │   ├── acceptance/          luồng nghiệm thu (SA)
+│   │   ├── repo_profile/        đối chiếu, chạy thử và thử sai một hồ sơ repo
 │   │   └── assets/              script .ts.txt, .cjs chép vào H
 │   ├── application/             command, settings, dispatch dùng chung cho CLI và HTTP
 │   └── cli.py                   python -m sdlc_harness.cli
@@ -211,6 +212,21 @@ Khóa cấu hình chính (xem `.env.example`, `core/config_schema.py`):
 
 Worker và model Phase 1-3 được ghim vào run lúc tạo run; config Phase 4 được ghim lúc duyệt Plan. Đổi `.env` sau thời
 điểm đó không ảnh hưởng run đang chạy.
+
+### Kiểm một hồ sơ repo
+
+Hồ sơ repo là file JSON ghi cách cài đặt, kiểm tĩnh, chạy test, dựng database và bật app của repo đích; mẫu là
+`sdlc_harness/profiles/typescript_fullstack_v1.json`, từng mục giải thích ở `profiles/repo_profile.py`.
+
+```bash
+python -m sdlc_harness.cli check-repo-profile --repo ../SDLC_Target_Conduit \
+  --profile sdlc_harness/profiles/typescript_fullstack_v1.json
+```
+
+Lệnh chép repo ra thư mục tạm rồi làm ba việc: đối chiếu hồ sơ với file trong repo, chạy thử từng việc, và cài lỗi vào để
+xem bước kiểm có báo đỏ không. Kết quả nằm ở `runs/check_…/report.json`; mã thoát là 1 khi hồ sơ sai. Với Conduit mất
+khoảng 6 phút. Lệnh không gọi model, nhưng lệnh của repo chạy bằng tài khoản của bạn và có mạng: chỉ kiểm repo bạn tin.
+Bộ đổi báo cáo test viết bằng Python (file `.py` cạnh hồ sơ) chạy trong sandbox của Codex, không ghi file và không có mạng.
 
 ## Test
 

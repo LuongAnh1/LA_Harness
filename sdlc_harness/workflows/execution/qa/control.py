@@ -14,7 +14,6 @@ from __future__ import annotations
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
-import os
 from pathlib import Path
 import secrets
 import shutil
@@ -22,6 +21,7 @@ import threading
 
 from ....core.process import run_bounded
 from ....profiles.repo_profile import Database
+from ....verification.registry import allowed_environment
 
 
 def seed_argv(verification_policy) -> list[str] | None:
@@ -45,7 +45,7 @@ def control_server(root: Path, admin_url: str, *, env: dict[str, str], argv: lis
         return
     token = secrets.token_hex(16)
     lock = threading.Lock()
-    seed_env = {**os.environ, **env, "DATABASE_URL": admin_url, **database.environment(admin_url), **dict(database.migrate.env)}
+    seed_env = {**allowed_environment(), **env, "DATABASE_URL": admin_url, **database.environment(admin_url), **dict(database.migrate.env)}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_args):  # keep the Harness console quiet

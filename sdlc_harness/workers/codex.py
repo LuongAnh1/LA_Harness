@@ -9,7 +9,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import tempfile
 import threading
@@ -22,7 +21,7 @@ from ..core.errors import HarnessError
 from ..events import emit_current
 from ..storage.runtime import RuntimeStore
 from ..verification.policy import verification_policy_for_state
-from ..core.process import kill_process_tree
+from ..core.process import find_codex as _find_codex, kill_process_tree
 from ..storage.locks import WorkspaceFileLock
 from .answers import LlmCompletion
 
@@ -64,18 +63,6 @@ def _mcp_flags(mcp: CodexMcp) -> list[str]:
         "-c", prefix + 'default_tools_approval_mode="approve"',
         "-c", prefix + "env={" + env + "}",
     ]
-
-
-def _find_codex() -> str | None:
-    executable = shutil.which("codex")
-    if executable:
-        return executable
-    local = os.environ.get("LOCALAPPDATA")
-    if local:
-        path = Path(local) / "Programs" / "OpenAI" / "Codex" / "bin" / "codex.exe"
-        if path.is_file():
-            return str(path)
-    return None
 
 
 def _run_turn(

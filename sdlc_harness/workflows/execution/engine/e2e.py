@@ -28,7 +28,7 @@ from ....core.files import retry_sharing
 from ....profiles.repo_profile import AppProcess, BrowserTests
 from ....verification.policy import VerificationStagePolicy
 from ....storage.runtime import RuntimeStore
-from ....verification.registry import resolve_verification_stage_specs
+from ....verification.registry import allowed_environment, resolve_verification_stage_specs
 from ....core.process import run_bounded
 from ....verification.runner import DATABASE_STAGES, VerificationRunner, run_scoped_env
 
@@ -268,7 +268,7 @@ def run_selected_tests(
                 argv = [npx, "playwright", "test", selector, "--config", AGENT_CONFIG, "--reporter=json",
                         "--retries=0", "--pass-with-no-tests"]
                 try:
-                    env = {**os.environ, **scoped, **seed_env}
+                    env = {**allowed_environment(), **scoped, **seed_env}
                     portable = path.name.endswith(browser_tests.seed_suffix)
                     from ....verification.seed_spec import child_env, seed_spec_environment
                     with (seed_spec_environment(seed_env) if portable else nullcontext({})) as case:

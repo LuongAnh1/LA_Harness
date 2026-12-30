@@ -70,6 +70,8 @@ class ProfileSnapshotV1:
             raise _invalid(f"Unsupported profile snapshot version: {version}")
         if (self.repo_profile is not None) != (version == PROFILE_SNAPSHOT_VERSION):
             raise _invalid("Only profile snapshot v3 pins a repo profile, and it must pin one.")
+        if self.repo_profile is not None and self.repo_profile.missing_for_run:
+            raise _invalid(f"The repo profile cannot run yet, it lacks: {', '.join(self.repo_profile.missing_for_run)}.")
         for field_name in (
             "project_profile_id",
             "project_profile_schema",

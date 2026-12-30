@@ -127,6 +127,12 @@ def build_parser() -> argparse.ArgumentParser:
     _add_sync_mode_argument(run_setup)
     run_setup.add_argument("--runtime-root", default=None)
 
+    check_profile = subparsers.add_parser("check-repo-profile", help="Try a repo profile on a clean copy of the repo.")
+    check_profile.add_argument("--repo", required=True, help="The Git repository; it is copied, never changed.")
+    check_profile.add_argument("--profile", required=True, help="The profile's JSON file; a .py unit adapter sits beside it.")
+    check_profile.add_argument("--ref", default="HEAD", help="Branch or commit to check.")
+    check_profile.add_argument("--runtime-root", default=None)
+
     cleanup_workspace = subparsers.add_parser("cleanup-run-workspace")
     cleanup_workspace.add_argument("--run-id", required=True)
     cleanup_workspace.add_argument("--runtime-root", default=None)
@@ -166,6 +172,7 @@ _COMMAND_ARGUMENTS: dict[str, tuple[str, ...]] = {
     "cancel-run": ("run_id",),
     "reopen-run": ("run_id",),
     "cleanup-run-workspace": ("run_id",),
+    "check-repo-profile": ("repo", "profile", "ref"),
 }
 
 _SETTINGS_OVERRIDE_ARGUMENTS: dict[str, str] = {
@@ -232,7 +239,7 @@ def run_cli(
     args = parser.parse_args(argv)
     try:
         payload = run_command(args)
-        exit_code = 0
+        exit_code = 0 if payload.get("ok", True) else 1  # a check that ran and found the profile wrong is a failure
     except HarnessError as exc:
         payload = exc.to_response()
         exit_code = 1

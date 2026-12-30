@@ -7,7 +7,8 @@ Bộ đổi chỉ hiểu báo cáo của công cụ mình và trả về:
 
 `status` là `passed`, `failed` hoặc `skipped`. `unresolved` là đường dẫn trong repo mà file test nạp nhưng không có.
 
-    `read_unit_report` → bộ đổi trong `ADAPTERS` → luật chung (mã thoát, đủ file, đủ test) → `UnitResults`
+    `convert_unit_report` chạy bộ đổi: bộ có sẵn trong `ADAPTERS`, hoặc file Python của hồ sơ repo trong sandbox của Codex
+    `check_unit_report` áp luật chung (mã thoát, đủ file, đủ test) → `UnitResults`
     `missing_new_module` so `unresolved` với các file mới trong Design"""
 
 from __future__ import annotations
@@ -18,7 +19,15 @@ import json
 from pathlib import Path
 import posixpath
 import re
+import subprocess
+import sys
 from typing import Any
+
+from ..core.errors import HarnessError
+from ..core.process import find_codex, run_bounded
+from .registry import allowed_environment
+
+_SCRIPT_TIMEOUT = 60
 
 
 @dataclass(frozen=True)
@@ -30,12 +39,56 @@ class UnitResults:
     unresolved: tuple[str, ...] = ()
 
 
-def read_unit_report(
-    adapter: str, report_path: Path, target_root: Path, exit_code: int, *, unit_file: str | None = None,
-) -> UnitResults:
-    """Đọc báo cáo của một lượt chạy; ValueError khi báo cáo không giải thích được mã thoát hoặc thiếu kết quả."""
+def convert_unit_report(
+    adapter: str, report_path: Path, target_root: Path, *, source: str | None = None,
+) -> tuple[dict[str, Any], ...]:
+    """Kết quả từng file theo mẫu chung. `source` là mã của bộ đổi do hồ sơ repo mang theo; không có thì dùng bộ có sẵn."""
 
-    files = ADAPTERS[adapter](json.loads(report_path.read_text(encoding="utf-8")), target_root)["files"]
+    if source is None:
+        report = ADAPTERS[adapter](json.loads(report_path.read_text(encoding="utf-8")), target_root)
+    else:
+        report = _run_script(source, report_path, target_root)
+    return tuple(report["files"])
+
+
+def _run_script(source: str, report_path: Path, target_root: Path) -> dict[str, Any]:
+    """Chạy bộ đổi của hồ sơ repo: `python <bộ đổi> <báo cáo> <gốc repo>`, in kết quả ra stdout.
+
+    Sandbox của Codex chặn mạng và ghi file, và bộ đổi không thấy biến môi trường của máy. Nó vẫn đọc được file."""
+
+    codex = find_codex()
+    if codex is None:
+        raise HarnessError("unit_adapter_sandbox_failed", "Codex CLI was not found, so the unit adapter has no sandbox to run in.")
+    script = report_path.with_name("unit_adapter.py")
+    script.write_text(source, encoding="utf-8")
+    try:
+        done = run_bounded(
+            [codex, "sandbox", "-c", 'windows.sandbox="elevated"', "-c", 'sandbox_mode="read-only"',
+             "-c", 'shell_environment_policy.inherit="none"', "--",
+             sys.executable, "-I", "-X", "utf8", str(script), str(report_path), str(target_root)],
+            cwd=str(report_path.parent), env=allowed_environment(), timeout=_SCRIPT_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError(f"The unit adapter did not finish within {_SCRIPT_TIMEOUT} s.") from exc
+    if done.returncode:
+        raise ValueError(f"The unit adapter failed: {(done.stderr or done.stdout).strip()[-1500:]}")
+    report = json.loads(done.stdout)
+    files = report.get("files") if isinstance(report, dict) else None
+    if not isinstance(files, list) or not all(
+        isinstance(item, dict) and item.keys() <= {"path", "tests", "load_error", "unresolved"}
+        and isinstance(item.get("path"), str) and isinstance(item.get("tests"), list)
+        and all(isinstance(row, dict) and row.keys() == {"name", "status"} and isinstance(row["status"], str) for row in item["tests"])
+        and isinstance(item.get("load_error", ""), str)
+        and isinstance(item.get("unresolved", []), list) and all(isinstance(path, str) for path in item.get("unresolved", []))
+        for item in files
+    ):
+        raise ValueError("The unit adapter did not print results in the common shape.")
+    return report
+
+
+def check_unit_report(files: Collection[dict[str, Any]], exit_code: int, *, unit_file: str | None = None) -> UnitResults:
+    """Áp luật chung lên kết quả của bộ đổi; ValueError khi không giải thích được mã thoát hoặc thiếu kết quả."""
+
     tests: dict[str, list[tuple[str, str]]] = {}
     unloaded: dict[str, UnitResults] = {}
     for item in files:
@@ -62,7 +115,8 @@ def read_unit_report(
 
 
 def _vitest(report: Any, target_root: Path) -> dict[str, Any]:
-    """Vitest's JSON reporter. A failed suite without a failed assertion (a broken `beforeAll`) is refused."""
+    """Vitest's JSON reporter. A failed suite without a failed assertion (a broken `beforeAll`) did not load: Vitest
+    lists its tests as skipped, and only the exit status is red."""
 
     if not isinstance(report["testResults"], list):
         raise ValueError("Expected a testResults array.")
@@ -77,9 +131,6 @@ def _vitest(report: Any, target_root: Path) -> dict[str, Any]:
         message = item.get("message")
         if not isinstance(assertions, list):
             raise ValueError(f"Missing or duplicate unit test results for {path}.")
-        if not assertions and item["status"] == "failed" and isinstance(message, str) and message.strip():
-            files.append({"path": path, "tests": [], "load_error": message, "unresolved": _vitest_unresolved(message, path)})
-            continue
         rows = []
         for assertion in assertions:
             if assertion["status"] not in {"passed", "failed", "skipped", "pending", "todo", "disabled"}:
@@ -87,6 +138,10 @@ def _vitest(report: Any, target_root: Path) -> dict[str, Any]:
             status = assertion["status"] if assertion["status"] in {"passed", "failed"} else "skipped"
             rows.append({"name": assertion["fullName"], "status": status})
         failures = sum(row["status"] == "failed" for row in rows)
+        if not failures and item["status"] == "failed" and isinstance(message, str) and (message.strip() or rows):
+            message = message.strip() or "A setup or teardown step failed outside the tests."
+            files.append({"path": path, "tests": [], "load_error": message, "unresolved": _vitest_unresolved(message, path)})
+            continue
         if item["status"] != ("failed" if failures else "passed"):
             raise ValueError(f"Unit suite result is inconsistent or has a non-assertion failure in {path}.")
         files.append({"path": path, "tests": rows})

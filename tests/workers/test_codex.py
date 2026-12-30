@@ -16,6 +16,7 @@ from unittest.mock import patch
 import pytest
 
 from sdlc_harness.core.config import load_settings
+from sdlc_harness.core import process
 from sdlc_harness.core.errors import HarnessError
 from sdlc_harness.events import event_scope
 from sdlc_harness.profiles import RepoProfile, get_repo_profile
@@ -923,9 +924,9 @@ def test_find_codex_uses_path_then_the_windows_install_location(monkeypatch, tmp
     fallback = tmp_path / "Programs/OpenAI/Codex/bin/codex.exe"
     fallback.parent.mkdir(parents=True)
     fallback.touch()
-    monkeypatch.setattr(codex.shutil, "which", lambda name: "on-path" if name == "codex" else None)
+    monkeypatch.setattr(process.shutil, "which", lambda name: "on-path" if name == "codex" else None)
     assert codex._find_codex() == "on-path"
-    monkeypatch.setattr(codex.shutil, "which", lambda _: None)
+    monkeypatch.setattr(process.shutil, "which", lambda _: None)
     assert codex._find_codex() == str(fallback)
     fallback.unlink()
     assert codex._find_codex() is None
