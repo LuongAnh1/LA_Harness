@@ -117,6 +117,25 @@ def build_parser() -> argparse.ArgumentParser:
     _add_sync_mode_argument(answer_markdown)
     answer_markdown.add_argument("--runtime-root", default=None)
 
+    onboard = subparsers.add_parser("onboard-repo")
+    onboard.add_argument("--repo", required=True, help="Folder of the Git repository.")
+    onboard.add_argument("--base-branch", default=None)
+    onboard.add_argument("--requested-by", required=True)
+    onboard.add_argument("--run-id", default=None)
+    onboard.add_argument("--runtime-root", default=None)
+
+    answer_profile = subparsers.add_parser("answer-repo-profile")
+    answer_profile.add_argument("--run-id", required=True)
+    answer_profile.add_argument("--answered-by", required=True)
+    answer_profile.add_argument("--answer", dest="answers", action="append", default=[], metavar="ID=ANSWER",
+                                help="Repeat for each question. An empty answer accepts what the agent assumed.")
+    answer_profile.add_argument("--runtime-root", default=None)
+
+    approve_profile = subparsers.add_parser("approve-repo-profile")
+    approve_profile.add_argument("--run-id", required=True)
+    approve_profile.add_argument("--approved-by", required=True)
+    approve_profile.add_argument("--runtime-root", default=None)
+
     run_setup = subparsers.add_parser("choose-run-setup")
     run_setup.add_argument("--run-id", required=True)
     run_setup.add_argument("--choice", required=True, choices=["proposal", "default", "custom"])
@@ -173,6 +192,9 @@ _COMMAND_ARGUMENTS: dict[str, tuple[str, ...]] = {
     "reopen-run": ("run_id",),
     "cleanup-run-workspace": ("run_id",),
     "check-repo-profile": ("repo", "profile", "ref"),
+    "onboard-repo": ("repo", "base_branch", "requested_by", "run_id"),
+    "answer-repo-profile": ("run_id", "answers", "answered_by"),
+    "approve-repo-profile": ("run_id", "approved_by"),
 }
 
 _SETTINGS_OVERRIDE_ARGUMENTS: dict[str, str] = {
@@ -200,6 +222,8 @@ def command_from_args(args: argparse.Namespace) -> ApplicationCommand:
     arguments = {name: getattr(args, name) for name in argument_names}
     if args.command == "answer-markdown-questions":
         arguments["answers"] = _pairs(args.answers, "requirement_answers_invalid", "Use --answer ID=ANSWER once per question.")
+    if args.command == "answer-repo-profile":
+        arguments["answers"] = _pairs(args.answers, "repo_profile_answer_invalid", "Use --answer ID=ANSWER once per question.")
     if args.command == "choose-run-setup":
         arguments["values"] = _pairs(args.values, "run_setup_choice_invalid", "Use --set SETTING=VALUE once per setting.")
     overrides: dict[str, str] = {}

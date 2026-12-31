@@ -1,7 +1,8 @@
 """Đối chiếu manifest do repo đích công bố với profile của Harness và worktree thực tế.
 
 Khi gắn workspace với run, Harness kiểm các đường dẫn bắt buộc và các thư mục cho phép sửa.
-Kết quả gồm dấu SHA-256 của nội dung manifest và danh sách thư mục theo thành phần.
+Kết quả gồm dấu SHA-256 của nội dung manifest và danh sách thư mục theo thành phần. Repo dùng hồ sơ trong kho thì không
+có manifest: `resolve_component_roots` chỉ kiểm các đường dẫn của hồ sơ có thật trong worktree.
 
     `load_and_validate_target_manifest` → `TargetProfileManifestV1.from_dict` → `validate_registry`
         → `_safe_existing_path` → `ResolvedTargetManifest`"""
@@ -236,17 +237,21 @@ def load_and_validate_target_manifest(
     manifest = TargetProfileManifestV1.from_dict(payload, run_id=run_id)
     manifest.validate_registry(project=project, language=language, run_id=run_id)
 
-    for required_path in project.required_paths:
-        _safe_existing_path(root, required_path, require_directory=False, run_id=run_id)
-
-    component_roots: list[tuple[str, tuple[str, ...]]] = []
-    for component in project.components:
-        for editable_root in component.editable_roots:
-            _safe_existing_path(root, editable_root, require_directory=True, run_id=run_id)
-        component_roots.append((component.component_id, component.editable_roots))
-
     return ResolvedTargetManifest(
         manifest=manifest,
         digest="sha256:" + hashlib.sha256(raw).hexdigest(),
-        component_roots=tuple(component_roots),
+        component_roots=resolve_component_roots(root, project, run_id=run_id),
     )
+
+
+def resolve_component_roots(
+    worktree_path: Path, project: ProjectProfile, *, run_id: str | None = None,
+) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """Các thư mục được sửa theo thành phần, sau khi kiểm mọi đường dẫn của hồ sơ có thật và không đi qua symlink."""
+
+    root = worktree_path.resolve()
+    for required_path in project.required_paths:
+        _safe_existing_path(root, required_path, require_directory=False, run_id=run_id)
+    for editable_root in project.editable_roots:
+        _safe_existing_path(root, editable_root, require_directory=True, run_id=run_id)
+    return tuple((component.component_id, component.editable_roots) for component in project.components)

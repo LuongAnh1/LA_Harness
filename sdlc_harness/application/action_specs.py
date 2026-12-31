@@ -106,6 +106,21 @@ ACTION_SPECS: dict[str, dict[str, Any]] = {
         "optional": set(),
         "confirmation": "standard",
     },
+    "answer_repo_profile": {
+        "command": "answer-repo-profile",
+        "required": {"answers"},
+        "string_maps": {"answers"},
+        "optional": set(),
+        "actor_argument": "answered_by",
+        "confirmation": "standard",
+    },
+    "approve_repo_profile": {
+        "command": "approve-repo-profile",
+        "required": set(),
+        "optional": set(),
+        "actor_argument": "approved_by",
+        "confirmation": "confirm",
+    },
     "cleanup_run_workspace": {
         "command": "cleanup-run-workspace",
         "required": set(),

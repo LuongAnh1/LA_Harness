@@ -3,6 +3,7 @@
     Requirement → Design → Plan → Execution
     `run_markdown_requirement` → `run_markdown_design` → `run_plan_graph` → `run_hoc_execution`
 
+    repo_profile/ `writer.py` giao việc viết hồ sơ của một repo mới, trước khi repo đó có run nào.
     requirement/  Refiner và reviewer dùng `source_tools.py`, `answers.py`, `trace.py`.
     design/       Designer và reviewer dùng `trace.py`. Designer tự kiểm qua `self_check.py`.
     plan/         Harness dựng lịch ở `task_graph.py`. Planner trả lời theo `planner.py`.

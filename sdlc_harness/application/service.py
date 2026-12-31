@@ -43,6 +43,8 @@ from ..workflows.requirement.workflow import HocRequirementWorkflow
 from ..workflows.execution.workflow import HocExecutionWorkflow
 from ..workflows.preview import run_preview
 from ..workflows.repo_profile.check import check_repo_profile
+from ..workflows.repo_profile.onboard import answer_onboarding, approve_onboarding, start_onboarding
+from ..workflows.repo_profile.store import settings_for_snapshot
 from ..workflows.run_closing import cancel_run, reopen_run
 from ..workflows.workspace_cleanup import WorkspaceCleanupWorkflow
 
@@ -201,7 +203,7 @@ class ApplicationService:
                 )
             return settings
         return replace(
-            settings,
+            settings_for_snapshot(settings, snapshot),
             project_profile_id=snapshot.project_profile_id,
             target_repo_remote=snapshot.target_remote,
             target_base_branch=snapshot.target_base_branch,
@@ -314,6 +316,19 @@ class ApplicationService:
             return check_repo_profile(settings, repo=Path(self._required_text(command, "repo")),
                                       profile=load_repo_profile(Path(self._required_text(command, "profile"))),
                                       ref=self._required_text(command, "ref"))
+        if name == "onboard-repo":
+            return start_onboarding(settings, repo=Path(self._required_text(command, "repo")),
+                                    base_branch=self._optional_text(command, "base_branch") or settings.target_base_branch,
+                                    requested_by=self._required_text(command, "requested_by"),
+                                    run_id=self._optional_text(command, "run_id"))
+        if name == "answer-repo-profile":
+            answers = command.arguments.get("answers")
+            return answer_onboarding(settings, run_id=self._required_text(command, "run_id"),
+                                     answers=answers if isinstance(answers, dict) else {},
+                                     answered_by=self._required_text(command, "answered_by"))
+        if name == "approve-repo-profile":
+            return approve_onboarding(settings, run_id=self._required_text(command, "run_id"),
+                                      approved_by=self._required_text(command, "approved_by"))
         if name in self.commands:
             run_id = self._required_text(command, "run_id")
             if state is None:

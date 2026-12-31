@@ -18,6 +18,7 @@ from pathlib import Path
 from ...workers.phase import require_phase_worker_pin
 from ...core.config import Settings
 from ...core.errors import HarnessError
+from ...profiles import read_profile_snapshot
 from ...storage.runtime import utc_now_iso
 from ..execution.ux.dossier import require_tools
 from ..run_intake import ALLOWED_REQUIREMENT_DRAFTING_ACTIONS, RunIntake
@@ -161,6 +162,11 @@ class HocRequirementWorkflow(RunIntake):
             raise HarnessError(
                 "run_setup_not_supported", f"The {setup['route']} route cannot run yet; choose another one.", run_id=run_id,
             )
+        if setup["values"].get("acceptance_lane"):
+            snapshot = read_profile_snapshot(state, run_id=run_id)
+            if snapshot and not snapshot.resolve_repo_profile().database.sample_accounts:
+                raise HarnessError("run_setup_choice_invalid", "acceptance_lane needs sample accounts, and the profile of "
+                                   "this repo declares none; turn it off.", run_id=run_id)
         if setup["values"].get("ux"):
             require_tools(self.store.runtime_root)
         now = utc_now_iso()

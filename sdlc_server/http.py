@@ -33,6 +33,7 @@ from sdlc_harness.application import (
     ConfigurationService,
 )
 from sdlc_harness.application.action_specs import ACTION_SPECS
+from sdlc_harness.application.profile_read import onboarding, profile_catalog
 from sdlc_harness.application.eval_read import EvalReadService
 from sdlc_harness.application.hoc_read import HocReadService
 from sdlc_harness.application.prompt_service import PromptService
@@ -43,6 +44,7 @@ from sdlc_harness.core.errors import HarnessError
 from .operations import OperationManager, OperationStore
 from .operations.process import PROCESS_ACTIONS
 from .dashboard.frontend import read_dashboard_asset
+from sdlc_harness.workflows.repo_profile.check import _free_id
 from sdlc_harness.workflows.retirement import require_run_command_allowed
 
 
@@ -58,6 +60,7 @@ _ARTIFACT_ROUTE = re.compile(r"^/api/v1/runs/([^/]+)/artifacts/([^/]+)$")
 _BROWSER_EVIDENCE_ROUTE = re.compile(r"^/api/v1/runs/([^/]+)/browser-evidence/([^/]+)/([^/]+)$")
 _ACTION_ROUTE = re.compile(r"^/api/v1/runs/([^/]+)/actions$")
 _OPERATION_ROUTE = re.compile(r"^/api/v1/operations/([^/]+)$")
+_ONBOARDING_ROUTE = re.compile(r"^/api/v1/repo-profiles/onboardings/([^/]+)$")
 _SAFE_IDENTIFIER = re.compile(r"^[A-Za-z0-9_-]+$")
 _LOGGER = logging.getLogger("sdlc_harness.http")
 
@@ -282,6 +285,15 @@ class SdlcRequestHandler(BaseHTTPRequestHandler):
             if not args.get("runs"):
                 raise HarnessError("invalid_query", "Thiếu tham số runs.")
             result = self.server.eval_read.compare(args["runs"].split(","))
+        elif path == "/api/v1/repo-profiles":
+            self._require_no_query(query)
+            result = service._public(profile_catalog(load_settings(root=service.root, runtime_root=self.server.runtime_root)), preview=False)
+        elif match := _ONBOARDING_ROUTE.fullmatch(path):
+            self._require_no_query(query)
+            record = onboarding(load_settings(root=service.root, runtime_root=self.server.runtime_root),
+                                _validated_identifier(unquote(match[1]), kind="onboarding ID"))
+            # The owner approves these exact commands, so the profile itself is shown as it is.
+            result = {**service._public(record, preview=False), "profile": record["profile"]}
         elif path == "/api/v1/ops/runs":
             args = self._ops_query(query, {"root", "limit"})
             result = service.list_runs(**args)
@@ -380,6 +392,9 @@ class SdlcRequestHandler(BaseHTTPRequestHandler):
             if path == "/api/v1/runs":
                 receipt = self._submit_create_run(body, idempotency_key=idempotency_key)
                 self._write_json(202, receipt)
+                return
+            if path == "/api/v1/repo-profiles/onboardings":
+                self._write_json(202, self._submit_onboarding(body, idempotency_key=idempotency_key))
                 return
             action_match = _ACTION_ROUTE.fullmatch(path)
             if action_match:
@@ -524,6 +539,17 @@ class SdlcRequestHandler(BaseHTTPRequestHandler):
             sync_mode=sync_mode,
             idempotency_key=idempotency_key,
             canonical_request=normalized,
+        )
+
+    def _submit_onboarding(self, body: dict[str, object], *, idempotency_key: str) -> dict[str, object]:
+        _require_fields(body, allowed={"repo", "base_branch", "requested_by"}, required={"repo", "requested_by"})
+        arguments = {key: _required_text(body, key) for key in sorted(body)}
+        run_id = _free_id("onboard")  # chosen here, so the page can follow the onboarding from the first second
+        return self.server.operation_manager.submit(
+            command=ApplicationCommand(name="onboard-repo", arguments={**arguments, "run_id": run_id},
+                                       settings_overrides={}, runtime_root=self.server.runtime_root),
+            public_command="onboard_repo", run_id=run_id, requested_by=arguments["requested_by"], sync_mode="mock",
+            idempotency_key=idempotency_key, canonical_request={"route": "onboard_repo", **arguments},
         )
 
     def _submit_run_action(

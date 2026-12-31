@@ -22,6 +22,7 @@ _ASSETS = {
     "/assets/ops/review.js": ("ops/review.js", "text/javascript; charset=utf-8"),
     "/assets/ops/eval.js": ("ops/eval.js", "text/javascript; charset=utf-8"),
     "/assets/ops/prompts.js": ("ops/prompts.js", "text/javascript; charset=utf-8"),
+    "/assets/ops/profiles.js": ("ops/profiles.js", "text/javascript; charset=utf-8"),
     "/assets/ops/config.js": ("ops/config.js", "text/javascript; charset=utf-8"),
     "/assets/ops/cost.js": ("ops/cost.js", "text/javascript; charset=utf-8"),
     "/assets/ops/journal.js": ("ops/journal.js", "text/javascript; charset=utf-8"),

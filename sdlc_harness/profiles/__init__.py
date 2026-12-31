@@ -12,6 +12,7 @@ from .manifest import (
     ResolvedTargetManifest,
     TargetProfileManifestV1,
     load_and_validate_target_manifest,
+    resolve_component_roots,
 )
 from .registry import get_language_profile, get_project_profile, get_repo_profile, list_project_profile_ids
 from .repo_profile import RepoProfile
@@ -44,4 +45,5 @@ __all__ = [
     "load_and_validate_target_manifest",
     "profile_status_metadata",
     "read_profile_snapshot",
+    "resolve_component_roots",
 ]

@@ -3,6 +3,7 @@ import { actionsTab, startPreview, stopPreview, watch } from "./actions.js";
 import { evalPage, evalTab } from "./eval.js";
 import { promptsPage } from "./prompts.js";
 import { configPage } from "./config.js";
+import { profilesPage } from "./profiles.js";
 import { runs } from "./runs.js";
 import { header, manifest, stopMessage, tabs } from "./run.js";
 import { overview } from "./overview.js";
@@ -104,7 +105,7 @@ async function writeJson(method, path, payload, extraHeaders = {}) {
 }
 
 function standalonePage() {
-  return ({ "#/eval": evalPage, "#/config": configPage, "#/prompts": promptsPage })[location.hash.split("?")[0]];
+  return ({ "#/eval": evalPage, "#/config": configPage, "#/prompts": promptsPage, "#/profiles": profilesPage })[location.hash.split("?")[0]];
 }
 
 async function refresh(selectionOnly = false) {
@@ -113,6 +114,7 @@ async function refresh(selectionOnly = false) {
   const signal = (controller = new AbortController()).signal;
   const hash = location.hash || "#/runs";
   const standalone = standalonePage();
+  let again = !standalone; // A standalone page holds a form, so it refreshes itself only when it asks to.
   const check = () => {
     if (signal.aborted || hash !== (location.hash || "#/runs") || document.hidden) throw new DOMException("", "AbortError");
   };
@@ -154,7 +156,7 @@ async function refresh(selectionOnly = false) {
     }
     const [, id, tab = "overview"] = match ?? [];
     const ctx = { id, tab, params: url.searchParams, base: "/runs/" + encodeURIComponent(id || ""),
-      response, json, check, show: (key, fragment) => { check(); show(key, fragment); } };
+      response, json, check, keepFresh: () => { again = true; }, show: (key, fragment) => { check(); show(key, fragment); } };
     const turnId = id && ["overview", "turns"].includes(tab) ? url.searchParams.get("turn") : null;
     showTurn(turnId);
     const health = byId("health");
@@ -236,7 +238,7 @@ async function refresh(selectionOnly = false) {
   } catch (err) {
     if (!signal.aborted && err.name !== "AbortError") byId("message").textContent = "Không tải được dữ liệu. " + err.message;
   } finally {
-    if (!standalone && !signal.aborted && !document.hidden && !auth.open) timer = setTimeout(refresh, cadence(lastHeader));
+    if (again && !signal.aborted && !document.hidden && !auth.open) timer = setTimeout(refresh, standalone ? 5000 : cadence(lastHeader));
   }
 }
 

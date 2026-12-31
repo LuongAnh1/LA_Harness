@@ -202,6 +202,8 @@ class WriteApiTests(unittest.TestCase):
             ("sync_run", {}, "sync-run"),
             ("adjust_budget", {"budget_id": "hoc_qa_repairs", "limit": "9", "reason": "x"}, "adjust-budget"),
             ("cleanup_run_workspace", {}, "cleanup-run-workspace"),
+            ("answer_repo_profile", {"answers": {"Q-1": "A"}}, "answer-repo-profile"),
+            ("approve_repo_profile", {}, "approve-repo-profile"),
         ]
         for index, (action, arguments, expected_command) in enumerate(cases, start=1):
             with self.subTest(action=action):

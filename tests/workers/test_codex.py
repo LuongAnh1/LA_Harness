@@ -733,6 +733,18 @@ def test_commands_are_logged_and_a_forbidden_start_stops_the_turn(worker, monkey
     assert all("error_code" not in row for row in rows)  # allowed commands carry no mark
 
 
+def test_a_repo_without_a_run_yet_keeps_the_general_command_rules(worker, monkeypatch):
+    transport, root = worker
+    transport.repo_known = False
+    monkeypatch.setattr(transport.store, "read_state", lambda run_id: pytest.fail("read a run state"))
+    fake_turn(monkeypatch, [started(), completed()])
+    transport.turn(role="repo-profile", root=root, task="Read", timeout=10)
+    item = {"type": "command_execution", "command": SHELL + '"docker ps"', "status": "in_progress"}
+    fake_turn(monkeypatch, [started(), {"type": "item.started", "item": item}, completed()])
+    with pytest.raises(HarnessError, match="container"):
+        transport.turn(role="repo-profile", root=root, task="Read", timeout=10)
+
+
 @pytest.mark.parametrize("role", ["agent-1", "reviewer-final", "acceptance", "acceptance-adapter"])
 def test_g15_isolates_the_acceptance_directory_from_coding_roles(worker, monkeypatch, role):
     transport, root = worker

@@ -889,3 +889,44 @@ test("the home page introduces the phases and shows only runs that run or need t
     assert.doesNotMatch(page.heading, /Đang cần chú ý/);
   } finally { globalThis.document = old; }
 });
+
+const { answersOf, catalogView, commandRows, onboardingView } = await import(opsModule("profiles.js"));
+
+function onboardingRecord() {
+  const run = { run: ["npm", "run", "a b"], env: { KEY: "<x>" }, evidence: ["package.json"] };
+  return {
+    status: "waiting_approval", repo_name: "<repo>", rounds: [], answers: [], last_error: null, stored_version: null,
+    questions: [{ id: "Q-1", job: "database", question: "<Hỏi>?", assumed: "<Đoán>" }, { id: "Q-2", job: "app", question: "Cổng?", assumed: "3000" }],
+    report: { rows: [{ function: "unit", check: "Chạy thử", status: "passed" }], notes: ["<ghi chú>"], missing_for_run: ["app"], test_first: false },
+    profile: { components: [{ component_id: "api", editable_roots: ["src"] }], protected_paths: ["package.json"], install: run,
+      app: { status: "missing", reason: "<Không có web>" }, unit: { ...run, run_all: ["npm", "all"], adapter_source: "print('<mã>')" } },
+  };
+}
+
+test("the profile page shows every command the owner approves, and nothing unescaped", () => {
+  const app = { build: { run: ["build"] }, processes: [{ name: "api", run: ["serve"], cwd: "server" }, { name: "web", run: ["ui"] }] };
+  assert.deepEqual(commandRows("app", app).map(row => [row.label, row.command[0]]),
+    [["Chạy ứng dụng · build", "build"], ["Chạy ứng dụng · api", "serve"], ["Chạy ứng dụng · web", "ui"]]);
+  const database = { env: { URL: "u" }, migrate: { run: ["up"], cwd: "db" }, seed: ["fill"] };
+  assert.deepEqual(commandRows("database", database).map(row => [row.label, row.command[0], row.env.URL]),
+    [["Database · tạo bảng", "up", "u"], ["Database · nạp dữ liệu mẫu", "fill", "u"]]);
+  assert.deepEqual(commandRows("checks", [{ id: "smoke", run: ["x"] }]).map(row => row.label), ["Bước kiểm khác · smoke"]);
+
+  const body = String(onboardingView(onboardingRecord(), new Map()));
+  for (const expected of ["npm run &quot;a b&quot;", "KEY=&lt;x&gt;", "npm all", "&lt;Không có web&gt;", "&lt;Hỏi&gt;?", "&lt;Đoán&gt;", "&lt;ghi chú&gt;",
+    "print(&#39;&lt;mã&gt;&#39;)", "Repo còn thiếu: Chạy ứng dụng", "bỏ bước viết test trước code", "Còn 2 câu chưa trả lời"]) assert.ok(body.includes(expected), expected);
+  assert.doesNotMatch(body, /<(repo|x|Hỏi|Đoán|mã)>/);
+});
+
+test("the owner approves only by typing it, and sends only the answers written", () => {
+  const record = onboardingRecord(), button = draft => String(onboardingView(record, draft)).match(/<button type="submit" class="primary" (disabled)?/)[1];
+  assert.equal(button(new Map()), "disabled");
+  assert.equal(button(new Map([["confirm", "Duyệt "]])), undefined);
+  assert.deepEqual(answersOf(record, new Map([["Q-1", " Có "], ["Q-2", " "]])), { "Q-1": "Có" });
+  for (const status of ["running", "interrupted", "failed", "approved"]) {
+    const other = String(onboardingView({ ...record, status, step: "write", profile: null, report: null }, new Map()));
+    assert.ok(!other.includes('id="profile-approve"'), status);
+  }
+  const empty = String(catalogView({ repos: [], onboardings: [{ run_id: "onboard_x", status: "interrupted", repo_name: "<r>", base_branch: "main", commit: "abcdefghi", questions: 0 }] }, new Map()));
+  assert.ok(empty.includes("Chưa có hồ sơ nào") && empty.includes("Bị ngắt") && empty.includes("&lt;r&gt;") && empty.includes("#/profiles?id=onboard_x"));
+});

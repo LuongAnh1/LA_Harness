@@ -22,11 +22,12 @@ from ..core.run_state import (
 from ..workers.phase import pin_phase_worker, require_phase_worker_pin
 from ..workers.step_review import LlmStepReviewRequired
 from sdlc_harness.workflows.retirement import CURRENT_CONTRACT_PINS, retired_contract_pins
-from ..profiles import build_profile_snapshot, profile_status_metadata
+from ..profiles import profile_status_metadata
 from ..sources.fixtures import UseCaseSource, load_use_case, source_provenance_entry
 from ..sources.jira import load_jira_issue_source
 from ..sources.snapshot import load_source_snapshot_v2, read_source_snapshot_v2, write_source_snapshot_v2, write_use_case_packet
 from .requirement.gaps import finish_gap_report, gap_report_summary, read_requirement_gap_report, write_requirement_gap_report
+from .repo_profile.store import settings_for_snapshot, snapshot_for_new_run
 from .requirement.legacy_session import SESSION_FILENAME, read_requirement_session, requirement_session_summary
 from ..storage.runtime import RuntimeStore, utc_now_iso
 from .requirement.flow import FLOW_RECORD
@@ -99,11 +100,9 @@ class RunIntake:
         state.update(CURRENT_CONTRACT_PINS)
         state[VERTICAL_TRACE_STATE_KEY] = "vertical_trace_graph_v1"
         if self.settings.project_profile_id:
-            state["profile_snapshot"] = build_profile_snapshot(
-                project_profile_id=self.settings.project_profile_id,
-                target_remote=self.settings.target_repo_remote,
-                target_base_branch=self.settings.target_base_branch,
-            ).to_dict()
+            snapshot = snapshot_for_new_run(self.settings)
+            self.settings = settings_for_snapshot(self.settings, snapshot)
+            state["profile_snapshot"] = snapshot.to_dict()
         self.store.write_state(state)
         self.store.register_active_run(source.source_ref, run_id)
 

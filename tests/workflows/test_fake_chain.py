@@ -221,6 +221,11 @@ def test_public_hoc_fake_chain(chain):
         with pytest.raises(HarnessError) as refused:
             execute(name, **args)
         assert refused.value.error_code == code
+    without_accounts = SimpleNamespace(resolve_repo_profile=lambda: SimpleNamespace(database=SimpleNamespace(sample_accounts=None)))
+    with pytest.MonkeyPatch.context() as patched, pytest.raises(HarnessError, match="sample accounts") as refused:
+        patched.setattr("sdlc_harness.workflows.requirement.workflow.read_profile_snapshot", lambda *args, **options: without_accounts)
+        execute("choose-run-setup", choice="custom", route="full", values={"acceptance_lane": "true"}, chosen_by="owner")
+    assert refused.value.error_code == "run_setup_choice_invalid"
     assert execute("get-status")["status"] == "waiting_run_setup"
     response = execute("choose-run-setup", choice="default", chosen_by="owner")
     checkpoint(response, "waiting_requirement_clarification", "requirement_markdown_questions",

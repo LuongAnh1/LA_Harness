@@ -317,7 +317,13 @@ class RepoProfile:
 
 
 def load_repo_profile(path: Path) -> RepoProfile:
-    """Đọc hồ sơ từ file JSON.
+    """Đọc hồ sơ từ file JSON."""
+
+    return RepoProfile.from_dict(read_profile_file(path))
+
+
+def read_profile_file(path: Path) -> Any:
+    """JSON của hồ sơ, chưa kiểm mẫu.
 
     Bộ đổi báo cáo viết bằng Python nằm cạnh file này. Nội dung của nó được chép vào hồ sơ, để run chỉ phải ghim một
     thứ và không bị đổi khi file bộ đổi đổi."""
@@ -329,7 +335,7 @@ def load_repo_profile(path: Path) -> RepoProfile:
             unit["adapter_source"] = path.with_name(str(unit["adapter"])).read_text(encoding="utf-8")
     except (OSError, ValueError) as exc:
         raise _invalid(f"Could not read the repo profile {path.name}: {exc}") from exc
-    return RepoProfile.from_dict(value)
+    return value
 
 
 # Các hàm kiểm bên dưới. `name` là tên mục, chỉ để câu báo lỗi nói rõ sai ở đâu.

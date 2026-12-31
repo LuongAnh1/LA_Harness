@@ -24,7 +24,9 @@ from typing import Callable, Iterator
 
 from ..core.config import Settings
 from ..core.errors import HarnessError
-from ..profiles import PROFILE_SNAPSHOT_STATE_KEY, load_and_validate_target_manifest, read_profile_snapshot
+from ..profiles import (
+    PROFILE_SNAPSHOT_STATE_KEY, load_and_validate_target_manifest, read_profile_snapshot, resolve_component_roots,
+)
 from ..storage.locks import WorkspaceFileLock
 from ..storage.runtime import RuntimeStore, utc_now_iso
 from .model import RunWorkspaceRecord, branch_name_for_run, run_suffix
@@ -843,17 +845,23 @@ class RunWorkspaceManager:
                 run_id=record.run_id,
             )
 
-        resolved = load_and_validate_target_manifest(
-            worktree_path=Path(record.worktree_path),
-            project=project,
-            language=language,
-            run_id=record.run_id,
-        )
+        worktree = Path(record.worktree_path)
+        if snapshot.repo_profile_version is not None:  # a stored profile stands in for the repo's own manifest
+            schema, digest = project.target_manifest_schema, snapshot.repo_profile.digest
+            roots = resolve_component_roots(worktree, project, run_id=record.run_id)
+        else:
+            resolved = load_and_validate_target_manifest(
+                worktree_path=worktree,
+                project=project,
+                language=language,
+                run_id=record.run_id,
+            )
+            schema, digest, roots = resolved.manifest.version, resolved.digest, resolved.component_roots
         bound = snapshot.bind_workspace(
-            target_manifest_schema=resolved.manifest.version,
-            target_manifest_digest=resolved.digest,
+            target_manifest_schema=schema,
+            target_manifest_digest=digest,
             base_sha=record.base_sha,
-            resolved_component_roots=resolved.component_roots,
+            resolved_component_roots=roots,
             run_id=record.run_id,
         )
         if bound == snapshot:

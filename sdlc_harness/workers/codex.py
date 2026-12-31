@@ -137,9 +137,10 @@ class CodexWorker:
 
     def __init__(
         self, settings: Settings, *, run_id: str, model: str, effort: str, reviewer_model: str, reviewer_effort: str,
-        check_stop: bool = True,
+        check_stop: bool = True, repo_known: bool = True,
     ):
         self.check_stop = check_stop
+        self.repo_known = repo_known  # False while a repo is being onboarded: no run state, no profile to read rules from
         self.run_id = run_id
         self.model = model
         self.effort = effort
@@ -291,7 +292,9 @@ class CodexWorker:
         mcp_path = answer.with_name(answer.name.replace("_answer.txt", "_mcp.jsonl"))
         errors_path = answer.with_name(answer.name.replace("_answer.txt", "_errors.jsonl"))
         ux_role = session_name in {"codex_ux_session_v1.json", "codex_reviewer_ux_session_v1.json"}
-        repo = verification_policy_for_state(self.store.read_state(self.run_id), run_id=self.run_id).profile
+        repo = None
+        if self.repo_known:
+            repo = verification_policy_for_state(self.store.read_state(self.run_id), run_id=self.run_id).profile
         private = self.store.run_dir(self.run_id) / "acceptance"
         forbidden_paths = []
         if not session_name.startswith("codex_acceptance"):

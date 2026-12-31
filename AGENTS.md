@@ -151,6 +151,9 @@ python -m sdlc_harness.cli <action> --run-id $R --runtime-root "$SDLC_RUNTIME_RO
   mới). Lệnh chạy lâu thì cho chạy nền và đọc journal thay vì chờ.
 - Dừng một run đang chạy: kill cây tiến trình Harness (`taskkill /PID <python> /T /F`); `rerun-*` sau đó cất phần dở
   vào `audit/` rồi chạy lại sạch.
+- Repo mới không có `.sdlc/target-profile.json` thì nhận diện một lần trước khi tạo run: `onboard-repo --repo --base-branch
+  --requested-by` (gọi Codex thật), `answer-repo-profile --run-id --answered-by --answer Q-n=...`, `approve-repo-profile
+  --run-id --approved-by` (chỉ khi owner nói "duyệt"), hoặc trang Hồ sơ repo trên Ops.
 - Server API (cho Niko và trang ops): `python -m sdlc_server`. Đồng bộ checkpoint của run H-API cũ:
   `python -m sdlc_sync sync-run --run-id R`.
 - Run cũ: run H-API (state không có `requirement_opencode_flow`) chỉ còn `get-status`, `sync-run`,
@@ -194,18 +197,20 @@ mới phải được xếp tầng trong `_LAYERS`.
     TypeScript/npm của repo đích: CodeGraph, route, `package.json`, dữ kiện cho Plan, lần import).
   - `workers/`: `codex.py` (Codex worker), `command_rules.py` (G15, cấm cả các lệnh hồ sơ giao cho Harness), `phase.py` (ghim worker Phase 1–3), `step_review.py`,
     `answers.py`.
-  - `agents/` (theo phase, bản đồ ở `agents/__init__.py`): `requirement/`, `design/`, `plan/` (`task_graph.py`,
-    `planner.py`), `execution/` (`turn.py`, `scope.py`, `review.py`, `findings.py`, `answers.py`, `qa.py`, `ux.py`); prompt
-    Phase 1–3 ở `agents/<phase>/prompts/`.
+  - `agents/` (theo phase, bản đồ ở `agents/__init__.py`): `repo_profile/` (viết hồ sơ repo), `requirement/`, `design/`,
+    `plan/` (`task_graph.py`, `planner.py`), `execution/` (`turn.py`, `scope.py`, `review.py`, `findings.py`, `answers.py`,
+    `qa.py`, `ux.py`); prompt của hồ sơ repo và Phase 1–3 ở `agents/<phase>/prompts/`.
   - `workflows/` (theo phase, bản đồ ở `workflows/__init__.py`): dùng chung `graph.py`, `run_intake.py` (tạo run,
     `get-status`), `retirement.py`, `phase_self_check.py`, `workspace_cleanup.py`. Mỗi phase có `workflow.py` (lệnh owner,
     checkpoint) và `flow.py` (vòng gọi agent). `execution/flow.py` ghép mixin theo stage: `base.py` (S0–S2), `wave.py`
     (S3), `integration.py` (S4), `final_review.py` (S5), `qa/stage.py` (SQ), `ux/stage.py` (SU), `checkpoint.py` (S6),
     `report.py`; `engine/` máy dùng chung (`shared.py`, `journal.py`, `turns.py`, `locked_tests.py`, `e2e.py`,
     `merge_queue.py`, `merge_gate.py`, `agent_state.py`); `agent_tools/` công cụ đưa cho agent; `acceptance/` (SA);
-    `repo_profile/` (lệnh `check-repo-profile`: đối chiếu, chạy thử, thử sai một hồ sơ repo); `assets/` (script chép vào H).
-  - `application/` (command, settings, dispatch dùng chung cho CLI/HTTP; `action_specs.py`; `ApplicationService(commands=…)`
-    nhận lệnh đăng ký từ ngoài như `sync-run`); `cli.py` (`python -m sdlc_harness.cli`).
+    `repo_profile/` (`compare.py`, `check.py`: đối chiếu, chạy thử, thử sai một hồ sơ repo, lệnh `check-repo-profile`;
+    `onboard.py`: nhận diện repo mới; `store.py`: kho hồ sơ đã duyệt, chọn hồ sơ cho run mới); `assets/` (script chép vào H).
+  - `application/` (command, settings, dispatch dùng chung cho CLI/HTTP; `action_specs.py`; `profile_read.py` đọc hồ sơ cho
+    trang Ops; `ApplicationService(commands=…)` nhận lệnh đăng ký từ ngoài như `sync-run`); `cli.py`
+    (`python -m sdlc_harness.cli`).
 - **`sdlc_sync/`**: đồng bộ checkpoint Jira/Confluence, chỉ hiểu artifact của run H-API cũ (run H-OC nhận
   `sync_not_ready`); server và `python -m sdlc_sync` đăng ký lệnh `sync-run`; `SDLC_SYNC_ENABLED` tắt được.
 - **`sdlc_server/`**: `http.py` (API `/api/v1` cho Niko), `operations/` (hàng đợi operation bền vững), `dashboard/` (trang

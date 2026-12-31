@@ -1,5 +1,7 @@
 """Đối chiếu hồ sơ với file trong repo, không chạy lệnh nào.
 
+`scan` liệt kê những gì repo có, để agent viết hồ sơ khỏi phải dò. `guarded` tính file nào phải cấm sửa.
+
 `compare` trả về danh sách lỗi, rỗng là khớp. Nó kiểm bốn điều:
 
     1. Việc nào cũng được khai: có lệnh kèm file làm bằng chứng, hoặc nói rõ là không cần hay còn thiếu
@@ -38,19 +40,54 @@ _GUARDED = re.compile(
 )
 
 
-def compare(profile: RepoProfile, root: Path, tracked: Collection[str]) -> list[tuple[str, str]]:
-    """Các chỗ hồ sơ không khớp repo: (tên việc, lỗi). `tracked` là mọi file Git theo dõi, `root` là nơi đọc chúng."""
+def _packages(root: Path, tracked: Collection[str]) -> dict[str, dict]:
+    return {path: json.loads((root / path).read_text(encoding="utf-8")) for path in tracked
+            if PurePosixPath(path).name == "package.json"}
 
-    problems = []
-    packages = {path: json.loads((root / path).read_text(encoding="utf-8")) for path in tracked
-                if PurePosixPath(path).name == "package.json"}
-    known = {*tracked, *(str(parent) for path in tracked for parent in PurePosixPath(path).parents)}
-    absent, evidence = dict(profile.absent), dict(profile.evidence)
+
+def _found_signs(name: str, packages: dict[str, dict], tracked: Collection[str]) -> list[str]:
+    """Các dấu hiệu cho thấy repo có việc `name`."""
 
     signs = [*(f"file:{path}" for path in tracked),
              *(f"dependency:{name}" for package in packages.values() for group in ("dependencies", "devDependencies")
                for name in package.get(group) or {}),
              *(f"script:{name}" for package in packages.values() for name in package.get("scripts") or {})]
+    return sorted({sign for sign in signs if re.fullmatch(_SIGNS[name], sign)})
+
+
+def _inside(path: str, folders: Collection[str]) -> bool:
+    return any(path == folder or path.startswith(f"{folder}/") for folder in folders)
+
+
+def guarded(tracked: Collection[str], evidence: Collection[str], editable: Collection[str]) -> list[str]:
+    """Các file quyết định kết quả kiểm, nên agent viết code không được sửa.
+
+    Bằng chứng hoặc file x.config.ts nằm trong vùng sửa là mã của sản phẩm, ví dụ script nạp dữ liệu mẫu."""
+
+    return [path for path in sorted(tracked) if (_GUARDED.fullmatch(path) or path in evidence)
+            and not (_inside(path, editable) and (".config." in path or not _GUARDED.fullmatch(path)))]
+
+
+def scan(root: Path, tracked: Collection[str]) -> dict[str, object]:
+    """Những gì máy thấy trong repo mà không cần hiểu: dấu hiệu của từng việc, file cấu hình, script và gói."""
+
+    packages = _packages(root, tracked)
+    return {
+        "signs": {name: _found_signs(name, packages, tracked)[:20] for name in _SIGNS},
+        "config_files": guarded(tracked, (), ()),
+        "packages": {path: {key: package.get(key) or {} for key in ("scripts", "dependencies", "devDependencies")}
+                     for path, package in packages.items()},
+    }
+
+
+def compare(profile: RepoProfile, root: Path, tracked: Collection[str]) -> list[tuple[str, str]]:
+    """Các chỗ hồ sơ không khớp repo: (tên việc, lỗi). `tracked` là mọi file Git theo dõi, `root` là nơi đọc chúng."""
+
+    problems = []
+    packages = _packages(root, tracked)
+    known = {*tracked, *(str(parent) for path in tracked for parent in PurePosixPath(path).parents)}
+    absent, evidence = dict(profile.absent), dict(profile.evidence)
+
     for name in (*FUNCTIONS, *(("database.seed",) if profile.database else ())):
         used = profile.database.seed if name == "database.seed" else getattr(profile, name)
         if not used and name not in absent:
@@ -58,9 +95,9 @@ def compare(profile: RepoProfile, root: Path, tracked: Collection[str]) -> list[
         if used and name in FUNCTIONS and name not in evidence:
             problems.append((name, "thiếu evidence: file nào trong repo cho thấy lệnh này đúng"))
         if name in absent and absent[name].status == "not_needed" and name in _SIGNS:
-            found = [sign for sign in signs if re.fullmatch(_SIGNS[name], sign)]
+            found = _found_signs(name, packages, tracked)
             if found:
-                problems.append((name, f"khai là không cần, nhưng repo có {', '.join(sorted(found)[:3])}"))
+                problems.append((name, f"khai là không cần, nhưng repo có {', '.join(found[:3])}"))
 
     problems += [(name, f"không có trong repo: {path}") for name, path in _paths(profile) if path not in known]
     if profile.database and not any(path.startswith(f"{profile.database.schema_root}/") and path.endswith(profile.database.schema_suffixes)
@@ -74,16 +111,13 @@ def compare(profile: RepoProfile, root: Path, tracked: Collection[str]) -> list[
         if run[0] == "npx" and run[1:2] != ("--no-install",):  # nếu không, npx âm thầm tải gói lạ về chạy
             problems.append((name, f"lệnh npx phải có --no-install ngay sau npx: {' '.join(run[:3])}"))
 
-    def inside(path: str, folders: Collection[str]) -> bool:
-        return any(path == folder or path.startswith(f"{folder}/") for folder in folders)
-
     editable, protected = profile.project.editable_roots, profile.project.protected_paths
-    proofs = {path for paths in evidence.values() for path in paths}
-    for path in sorted(tracked):
-        # Bằng chứng hoặc file x.config.ts nằm trong vùng sửa là mã của sản phẩm, ví dụ script nạp dữ liệu mẫu.
-        product = inside(path, editable) and (".config." in path or not _GUARDED.fullmatch(path))
-        if (_GUARDED.fullmatch(path) or path in proofs) and not product and not inside(path, protected):
-            problems.append(("protected_paths", f"phải cấm sửa {path}"))
+    problems += [("components", f"vùng sửa phải là thư mục, không phải file: {path}") for path in editable if path in tracked]
+    for path in guarded(tracked, {path for paths in evidence.values() for path in paths}, editable):
+        if not _inside(path, protected):
+            within = next((root for root in editable if _inside(path, (root,))), None)
+            problems.append(("components", f"vùng sửa {within} chứa file cấu hình {path}; chọn thư mục con chỉ có mã nguồn")
+                            if within else ("protected_paths", f"phải cấm sửa {path}"))
     return problems
 
 

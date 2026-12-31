@@ -187,9 +187,10 @@ def test_nothing_runs_when_the_profile_disagrees_with_the_repo(tmp_path, repo, m
     (lambda row: row["static_check"].update(run=["npm", "run", "types"]), "static_check", "types"),
     (lambda row: row["static_check"].update(run=["npx", "tsc"]), "static_check", "--no-install"),
     (lambda row: row["protected_paths"].remove("tsconfig.json"), "protected_paths", "tsconfig.json"),
+    (lambda row: row["components"][0].update(editable_roots=["src/api/sum.ts"]), "components", "không phải file: src/api/sum.ts"),
     (lambda row: row["protected_paths"].remove("tools"), "protected_paths", "tools/unit.py"),
     (lambda row: row["unit"]["samples"].update(folder="src/none"), "unit", "src/none"),
-], ids=["undeclared", "no-evidence", "signs-disagree", "no-such-script", "npx-may-download", "config-unprotected",
+], ids=["undeclared", "no-evidence", "signs-disagree", "no-such-script", "npx-may-download", "config-unprotected", "file-as-root",
         "evidence-unprotected", "no-such-folder"])
 def test_compare_names_the_function_that_disagrees(tmp_path, repo, edit, function, words):
     value, tracked = _profile(), _git(repo, "ls-files").split()

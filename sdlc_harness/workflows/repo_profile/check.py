@@ -36,6 +36,7 @@ from ..execution.engine.e2e import database_client, fresh_run_database, run_sele
 from ..execution.qa.copies import _port_free, _resolve, _stop, pick_ports, start_app
 from .compare import compare
 
+LOST_TEST_FIRST = "Repo không dùng được bước viết test trước code"  # đầu một dòng trong `notes`
 _FAILURES = (HarnessError, OSError, ValueError, KeyError, subprocess.TimeoutExpired)
 # Một dòng sai kiểu cho từng ngôn ngữ, để xem bước kiểm tĩnh có soi tới từng thành phần không.
 _TYPE_ERROR = {"typescript_v1": 'export const sdlcProbe: number = "text";\n'}
@@ -89,23 +90,31 @@ test("sdlc probe fails", async ({ page }) => {
 """
 
 
-def check_repo_profile(settings: Settings, *, repo: Path, profile: RepoProfile, ref: str = "HEAD") -> dict[str, object]:
+def require_check_tools(settings: Settings, *, database: bool, sandbox: bool) -> None:
+    """Máy thiếu Docker hoặc Codex thì báo lỗi ngay, không tính là hồ sơ sai."""
+
+    if database and run_bounded(_resolve(("docker", "info")), cwd=str(settings.repo_root), env=allowed_environment(),
+                                timeout=60).returncode:
+        raise HarnessError("repo_profile_check_unavailable", "Docker does not answer; the database needs it.")
+    if sandbox and find_codex() is None:
+        raise HarnessError("repo_profile_check_unavailable", "Codex CLI was not found; the unit adapter needs its sandbox.")
+
+
+def check_repo_profile(settings: Settings, *, repo: Path, profile: RepoProfile, ref: str = "HEAD",
+                       run_id: str | None = None) -> dict[str, object]:
     """Kiểm `profile` trên commit `ref` của `repo`. Báo cáo có `ok` đúng khi mọi việc có lệnh đều đạt cả hai phần thử.
 
-    `can_run` chỉ đúng khi hồ sơ còn đủ các việc run cần. Máy thiếu Docker hoặc Codex thì báo lỗi ngay, không tính là hồ
-    sơ sai."""
+    `can_run` chỉ đúng khi hồ sơ còn đủ các việc run cần. `run_id` là mã lần kiểm do `_free_id` cấp, khi nơi gọi cần
+    biết trước để theo dõi báo cáo."""
 
     store = RuntimeStore(repo_root=settings.repo_root, runtime_root=settings.runtime_root)
-    if profile.database and run_bounded(_resolve(("docker", "info")), cwd=str(settings.repo_root), env=allowed_environment(),
-                                        timeout=60).returncode:
-        raise HarnessError("repo_profile_check_unavailable", "Docker does not answer; the database needs it.")
-    if profile.unit and profile.unit.adapter_source and find_codex() is None:
-        raise HarnessError("repo_profile_check_unavailable", "Codex CLI was not found; the unit adapter needs its sandbox.")
+    require_check_tools(settings, database=profile.database is not None,
+                        sandbox=bool(profile.unit and profile.unit.adapter_source))
     try:
         commit = _git(repo, "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}").strip()
     except _FAILURES as exc:
         raise HarnessError("repo_profile_check_invalid", f"No commit {ref!r} in {repo}: {exc}") from exc
-    run_id = _free_id("check")
+    run_id = run_id or _free_id("check")
     # Thư mục tạm có đường dẫn ngắn: node_modules nằm sâu trong runtime sẽ vượt 260 ký tự của Windows.
     with tempfile.TemporaryDirectory(prefix="sdlc-", ignore_cleanup_errors=True) as folder:
         root = Path(folder).resolve() / "repo"
@@ -320,7 +329,7 @@ class _Trial:
                 problem = "\n".join(filter(None, (_sample_problem(kind, item, name, absent), _output(stage) if refused else "")))
             if kind == "missing_file" and problem:  # vẫn dùng được repo, chỉ mất bước viết test trước
                 self.test_first = False
-                self.notes.append(f"Repo không dùng được bước viết test trước code. File mẫu {kind}: {problem}")
+                self.notes.append(f"{LOST_TEST_FIRST}. File mẫu {kind}: {problem}")
                 del files[path]
                 continue
             self.row("unit", f"Thử sai: file mẫu {kind} chạy riêng", problem)
@@ -376,7 +385,9 @@ class _Trial:
                      "" if sum(once.values()) > sum(empty.values()) else "nạp xong mà không bảng nào có thêm dòng")
             changed = {name: [once.get(name), again[name]] for name in again if once.get(name) != again[name]}
             self.row("database", "Chạy thử: nạp lại không sinh thêm dòng", f"số dòng đổi: {changed}" if changed else "")
-        if database.sample_accounts:
+        if not database.sample_accounts:
+            self.notes.append("Hồ sơ không khai tài khoản mẫu, nên run của repo không bật được luồng nghiệm thu.")
+        else:
             name, fields = database.sample_accounts
             table = tables.get(name, {"rows": 0, "columns": []})
             self.row("database", "Chạy thử: có bảng và cột chứa tài khoản mẫu",

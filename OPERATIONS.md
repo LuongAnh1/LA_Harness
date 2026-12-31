@@ -213,6 +213,22 @@ Khóa cấu hình chính (xem `.env.example`, `core/config_schema.py`):
 Worker và model Phase 1-3 được ghim vào run lúc tạo run; config Phase 4 được ghim lúc duyệt Plan. Đổi `.env` sau thời
 điểm đó không ảnh hưởng run đang chạy.
 
+### Nhận diện một repo mới
+
+Repo không có `.sdlc/target-profile.json` cần một hồ sơ được duyệt trước khi tạo run. Làm một lần cho mỗi repo, trên trang
+**Hồ sơ repo** của Ops hoặc bằng lệnh:
+
+```bash
+python -m sdlc_harness.cli onboard-repo --repo ../my-repo --base-branch main --requested-by owner
+python -m sdlc_harness.cli answer-repo-profile --run-id onboard_… --answered-by owner --answer "Q-1=..."
+python -m sdlc_harness.cli approve-repo-profile --run-id onboard_… --approved-by owner
+```
+
+Agent (Codex, tốn token) đọc một bản chép của repo và viết hồ sơ. Harness chạy thử từng lệnh, việc nào hỏng thì trả lại cho agent
+tối đa hai lần. Đọc các lệnh và bộ đổi báo cáo trước khi duyệt, vì chúng sẽ chạy trên máy của bạn. Hồ sơ đã duyệt nằm ở
+`repo-profiles/` cạnh cấu hình runtime. Khi file cấu hình của repo đổi, lần tạo run kế tiếp tự chạy thử lại hồ sơ; hỏng thì báo
+`repo_profile_stale` và cần nhận diện lại.
+
 ### Kiểm một hồ sơ repo
 
 Hồ sơ repo là file JSON ghi cách cài đặt, kiểm tĩnh, chạy test, dựng database và bật app của repo đích; mẫu là

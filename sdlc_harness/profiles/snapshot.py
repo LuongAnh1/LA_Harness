@@ -4,6 +4,9 @@ Khi tạo run, Harness lưu cả hồ sơ repo kèm dấu SHA-256, repo đích v
 mới. Run tạo trước 29-12-2026 (`profile_snapshot_v2`) chỉ ghim mã, và đọc theo hồ sơ có sẵn cùng mã. Nếu workspace đã
 được gắn, lần gắn sau phải khớp thông tin đã lưu.
 
+Hồ sơ lấy từ kho (`workflows/repo_profile/store.py`) thì bản ghim nhớ thêm số phiên bản, và repo có dùng được bước viết
+test trước code hay không.
+
     `build_profile_snapshot` → `ProfileSnapshotV1` → `resolve_profiles`
     `read_profile_snapshot` → `ProfileSnapshotV1.from_dict` → `resolve_profiles`
     `ProfileSnapshotV1.bind_workspace` → đối chiếu bản ghim với workspace"""
@@ -63,6 +66,8 @@ class ProfileSnapshotV1:
     resolved_component_roots: tuple[tuple[str, tuple[str, ...]], ...] | None = None
     version: str = PROFILE_SNAPSHOT_VERSION
     repo_profile: RepoProfile | None = None
+    repo_profile_version: int | None = None  # phiên bản trong kho hồ sơ; None là hồ sơ có sẵn của Harness
+    test_first: bool = True  # False: báo cáo test của repo không nêu được file bị thiếu, nên không viết test trước
 
     def __post_init__(self) -> None:
         version = _required_text(self.version, field_name="version")
@@ -72,6 +77,11 @@ class ProfileSnapshotV1:
             raise _invalid("Only profile snapshot v3 pins a repo profile, and it must pin one.")
         if self.repo_profile is not None and self.repo_profile.missing_for_run:
             raise _invalid(f"The repo profile cannot run yet, it lacks: {', '.join(self.repo_profile.missing_for_run)}.")
+        stored = self.repo_profile_version
+        if stored is not None and (type(stored) is not int or stored < 1 or self.repo_profile is None):
+            raise _invalid("Profile snapshot repo_profile_version must be the number of a stored repo profile.")
+        if type(self.test_first) is not bool:
+            raise _invalid("Profile snapshot test_first must be true or false.")
         for field_name in (
             "project_profile_id",
             "project_profile_schema",
@@ -153,6 +163,8 @@ class ProfileSnapshotV1:
         if self.repo_profile is not None:
             payload["repo_profile"] = self.repo_profile.to_dict()
             payload["repo_profile_digest"] = self.repo_profile.digest
+        if self.repo_profile_version is not None:
+            payload.update(repo_profile_version=self.repo_profile_version, test_first=self.test_first)
         if self.is_workspace_bound:
             payload.update(
                 {
@@ -236,6 +248,8 @@ class ProfileSnapshotV1:
             return cls(
                 version=version,
                 repo_profile=repo_profile,
+                repo_profile_version=value.get("repo_profile_version"),
+                test_first=value.get("test_first", True),
                 project_profile_id=_required_text(
                     value.get("project_profile_id"),
                     field_name="project_profile_id",
@@ -393,14 +407,18 @@ def build_profile_snapshot(
     project_profile_id: str,
     target_remote: str,
     target_base_branch: str,
+    stored: tuple[int, RepoProfile] | None = None,
+    test_first: bool = True,
 ) -> ProfileSnapshotV1:
-    """Freeze the repo profile for a newly created run."""
+    """Freeze the repo profile for a newly created run: the stored version, or the built-in profile of that ID."""
 
-    profile = get_repo_profile(project_profile_id)
+    version, profile = stored or (None, get_repo_profile(project_profile_id))
     project = profile.project
     language = get_language_profile(project.language_profile_id)
     snapshot = ProfileSnapshotV1(
         repo_profile=profile,
+        repo_profile_version=version,
+        test_first=test_first,
         project_profile_id=project.profile_id,
         project_profile_schema=project.schema_version,
         language_profile_id=language.profile_id,
@@ -450,4 +468,5 @@ def profile_status_metadata(state: Mapping[str, object]) -> dict[str, object]:
         "snapshot_version": snapshot.version,
         "project_profile_id": snapshot.project_profile_id,
         "language_profile_id": snapshot.language_profile_id,
+        **({"repo_profile_version": snapshot.repo_profile_version} if snapshot.repo_profile_version else {}),
     }
