@@ -321,14 +321,14 @@ def test_ux_cannot_commit_a_locked_unit_test_without_a_dispute(workspace):
     fixes = [{"id": "UX-1", "status": "fixed", "files": [path], "evidence": "Changed presentation"}]
 
     run._ux_event("UxFixAnswer", step="ux-no-dispute", rows=fixes)
-    rejected = run._ux_check_turn("ux-no-dispute", head, head, "", (), (), {}, "src", None)
+    rejected = run._ux_check_turn("ux-no-dispute", head, head, "", (), (), {}, ("src",), None)
     assert rejected["status"] == "rejected" and rejected["causes"][0]["cause"] == "test_first_locked"
     assert run._head(h) == head
 
     run._ux_event("UxFixAnswer", step="ux-dispute", rows=fixes, dispute_answer=(
         f"## Test disputes\n| File | Why |\n| --- | --- |\n| {path} | Only presentation changed |\n"
     ))
-    checked = run._ux_check_turn("ux-dispute", head, head, "", (), (), {}, "src", None)
+    checked = run._ux_check_turn("ux-dispute", head, head, "", (), (), {}, ("src",), None)
     commit = run._ux_commit("ux-dispute", checked)
     edit, = rows(ctx, "TestDispute")
     assert edit["sha"] == commit["sha"] and edit["agent_id"] == "integration"
