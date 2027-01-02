@@ -47,6 +47,18 @@ class PlannerAnswerTests(unittest.TestCase):
     def issues(self, answer: str) -> list[str]:
         return pp.planner_issues(pp.parse_planner(answer), self.plan_all, self.requirement)
 
+    def test_a_new_unit_test_stays_where_the_repository_has_unit_tests(self) -> None:
+        path = "apps/api/src/controllers/articlesController/articlesGet.test.ts"
+        rules = self.plan_all["test_rules"]
+        self.assertEqual(pp.resolve_test(self.plan_all, path, "unit", True), ("U-18", ""))
+        rules["unit_folders"] = {"apps/api/src": [".test.ts"]}
+        self.assertEqual(pp.resolve_test(self.plan_all, path, "unit", True), ("U-18", ""))
+        for folders in ({"apps/web/src": [".test.ts"]}, {"apps/api/src": [".test.tsx"]}):
+            rules["unit_folders"] = folders
+            anchor, error = pp.resolve_test(self.plan_all, path, "unit", True)
+            self.assertIsNone(anchor)
+            self.assertIn("would never run", error)
+
     def test_the_r4_answer_passes_keeps_four_edges_and_places_the_tests(self) -> None:
         parsed = pp.parse_planner(self.answer)
         self.assertEqual(pp.planner_issues(parsed, self.plan_all, self.requirement), [])

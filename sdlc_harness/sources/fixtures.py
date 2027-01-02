@@ -1,4 +1,4 @@
-"""Đọc use case từ fixture eTour hoặc Conduit cho Phase 1.
+"""Đọc use case từ fixture eTour, Conduit hoặc FlowSketch cho Phase 1.
 
 Harness tạo `source_ref` ổn định để tìm lại run của cùng use case. Niko gửi yêu cầu
 qua API. Cả bộ nạp fixture và bộ nạp Jira đều trả về `UseCaseSource`.
@@ -14,7 +14,7 @@ import re
 from ..core.errors import HarnessError
 
 
-_SUPPORTED_DATASETS = {"etour": "etour", "conduit": "conduit"}
+_SUPPORTED_DATASETS = {"etour": "etour", "conduit": "conduit", "flowsketch": "flowsketch"}
 _SAFE_USE_CASE = re.compile(r"^[A-Za-z0-9_-]+$")
 
 

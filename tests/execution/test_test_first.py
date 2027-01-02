@@ -386,7 +386,10 @@ def test_feature_off_keeps_legacy_packet_and_event_protocol(workspace):
     assert "turn_check.py -" in self_check
     assert work_packet == turn_packet(ctx.plan, ["base"], mode="a", role="base", barrels=ctx.barrels,
                                               new_design_files=ctx.new_design_files, typecheck=commands["typecheck"],
-                                              unit=commands["unit"], browser_tests=commands["browser_e2e"])
+                                              unit=commands["unit"], browser_tests=commands["browser_e2e"],
+                                              checks=flow._Execution(ctx).repo_checks)
+    assert 'frontend_build argv `["npm", "run", "build:web"]`' in work_packet  # Conduit khai bước này, và nó không cần database
+    assert "service_health" not in work_packet  # bước này cần database nên agent không được chạy
     assert all(not row["type"].startswith("Test") for row in early.events(ctx))
     assert all("test_first" not in row["turn_kind"] for row in rows(ctx, "TurnStarted"))
     assert all(path is None and not required for _, path, required in gates)

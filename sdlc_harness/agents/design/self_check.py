@@ -34,7 +34,7 @@ def issues(root: Path, data: dict, design: str, response: str | None) -> list[st
         path = (root / ref.strip().strip("/")).resolve()
         return path != root and path.is_relative_to(root) and path.exists()
 
-    found = dt.frame_issues(design, data["trace"], data["routes"], exists)
+    found = dt.frame_issues(design, data["trace"], data["routes"], exists, data.get("repo"))
     findings = data.get("findings") or []
     if findings:
         if response is None:

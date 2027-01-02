@@ -15,6 +15,7 @@ const shortActions = {
   rerun_ux: "Chạy lại phần giao diện từ commit đã chọn.",
   resume_execution: "Cho phép thực thi tiếp, sau đó bấm Chạy tiếp.",
   restart_execution: "Cất kết quả giai đoạn 4 và quay lại bước duyệt kế hoạch.",
+  restart_design: "Viết lại thiết kế từ đầu. Gọi agent thật.",
   restart_plan: "Dựng lại kế hoạch. Gọi agent thật.",
   rerun_qa_review: "Chấm lại vòng kiểm thử cuối. Gọi agent thật.",
   adjust_budget: "Đặt giới hạn mới cho số lần sửa đã chọn.",

@@ -25,7 +25,7 @@ export const checkpointLabel = type => checkpoints[type] ?? "duyệt " + (type ?
 
 const commands = { start_or_get_run: "Tạo lần chạy", choose_run_setup: "Chọn cách chạy", answer_markdown_questions: "Gửi câu trả lời", approve_checkpoint: "Duyệt",
   continue_run: "Chạy tiếp", resume_execution: "Mở lại thực thi", restart_execution: "Làm lại phần thực thi",
-  restart_plan: "Lập lại kế hoạch", rerun_qa: "Chạy lại kiểm thử", rerun_qa_review: "Chấm lại kiểm thử",
+  restart_design: "Viết lại thiết kế", restart_plan: "Lập lại kế hoạch", rerun_qa: "Chạy lại kiểm thử", rerun_qa_review: "Chấm lại kiểm thử",
   rerun_ux: "Chạy lại phần giao diện", adjust_budget: "Đổi giới hạn sửa", acceptance_lane: "Nghiệm thu độc lập",
   cancel_run: "Đóng lần chạy", reopen_run: "Mở lại lần chạy", preview_app: "Chạy thử web",
   interrupted_resume: "Chạy tiếp sau khi bị ngắt", onboard_repo: "Nhận diện repo", answer_repo_profile: "Gửi câu trả lời về hồ sơ",

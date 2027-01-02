@@ -40,7 +40,6 @@ _RETIRED_ACTIONS = frozenset({
     "answer_clarification",
     "challenge_assumption",
     "clarify_more",
-    "restart_design",
     "revalidate_design",
     "revalidate_implementation",
     "revalidate_implementation_plan",

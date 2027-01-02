@@ -69,6 +69,7 @@ def classify_edges(
     referenced = {target for u in trace.get("units", ()) for target in u.get("uses", ())}
     referenced.update(e["to"] for e in reliance)
     checks = check_units(files, facts, referenced)
+    endpoints = {str(unit["id"]) for unit in trace.get("units") or [] if unit.get("kind") == "endpoint"}
     edges: list[dict[str, object]] = []
     for unit in trace.get("units") or []:
         source = str(unit["id"])
@@ -80,6 +81,8 @@ def classify_edges(
                 kind = "build"
             elif any(pv in facts.imports.get(pu, frozenset({pu})) for pu in packages[source] for pv in packages.get(target, ())):
                 kind = "import"
+            elif facts.code_dirs and target not in endpoints:
+                kind = "import"  # chung một gói npm thì code mới có thể import thẳng; chỉ endpoint mới gọi qua HTTP
             else:
                 kind = "http"
             edges.append({"from": source, "to": target, "type": kind, "origin": "uses"})
@@ -194,6 +197,16 @@ class _Graph:
         self.declared_files = dict(self.files)
         for unit, local_tests in self.bundle_paths.items():
             self.files[unit] = [path for path in self.files[unit] if path not in local_tests]
+        # Unit test mà Design ghi trong Files của một phần việc sản phẩm, ví dụ U-4 ghi `server/validation.test.ts`:
+        # giao như test của phần việc đó (xuống `self.tests`), để Planner khai được ý kiểm và agent viết test trước.
+        marked_new = {clean_path(str(path)) for unit in trace.get("units") or [] for path in unit.get("files") or []
+                      if "(new)" in str(path)}
+        listed_tests: dict[str, list[str]] = {}
+        for unit in self.units:
+            for path in self.files[unit] if unit not in self.checks else ():
+                if path.endswith(tuple(facts.unit_suffixes)) and path not in facts.check_files:
+                    listed_tests.setdefault(path, []).append(unit)
+            self.files[unit] = [path for path in self.files[unit] if unit not in listed_tests.get(path, ())]
         self.late = set(self.checks)  # a normal unit that needs one of them is a G3 issue, never moved silently
         self.writers: dict[str, list[str]] = {}
         for unit in self.units:
@@ -207,8 +220,11 @@ class _Graph:
              "check": bool(item.get("check"))}
             for item in facts.tests
             if str(item.get("path") or "") not in self.writers and item["path"] not in bundle_of
+            and item["path"] not in listed_tests
         ]
         self.tests = [item for item in self.tests if item["units"]]
+        self.tests += [{"path": path, "units": units, "check": False, "new": path in marked_new}
+                       for path, units in sorted(listed_tests.items())]
         test_facts = {item["path"]: item for item in facts.tests}
         for path, unit in bundle_of.items():
             repo = test_facts.get(path, {})
@@ -571,11 +587,11 @@ def build_plan_graph(
 
     edges = classify_edges(trace, facts, reliance)
     graph = _Graph(trace, facts, edges, test_owners)
-    bundled = {path for paths in graph.bundle_paths.values() for path in paths}
+    attached_paths = {item["path"] for item in graph.tests}
     graph.new_tests = [
         {"path": str(item["path"]), "anchor": str(item.get("anchor") or "integration")}
         for item in test_intents
-        if item.get("new") and item["path"] not in bundled
+        if item.get("new") and item["path"] not in attached_paths
     ]
     search = search_base(graph, k=k, c0=c0, threshold=threshold, turn_budget=turn_budget, stubs_enabled=stubs_enabled)
     if fixed_base is not None:
@@ -698,6 +714,7 @@ def build_plan_graph(
                   for item in graph.tests],
         "test_rules": {"test_suffixes": list(facts.test_suffixes), "e2e_roots": list(facts.check_roots),
                        "unit_suffixes": list(facts.unit_suffixes), "e2e_suffixes": list(facts.e2e_suffixes),
+                       "unit_folders": {folder: list(ends) for folder, ends in facts.unit_folders.items()},
                        "ui_callers": _sorted({str(e["from"]) for e in edges if e["type"] == "http"})},
         "test_intents": [{**dict(item), "task": intent_task(item)} for item in test_intents],
         "stubs": option["stubs"],

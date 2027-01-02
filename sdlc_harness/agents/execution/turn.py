@@ -14,7 +14,7 @@ import json
 import re
 import shlex
 
-from ...profiles.repo_profile import RepoProfile
+from ...profiles.repo_profile import Command, RepoProfile
 from ...repo_context.plan_facts import clean_path
 
 from .answers import answer_lines, parse_turn_end, plain_cell_path, table_rows, unique_rows
@@ -331,10 +331,12 @@ def turn_packet(
     generate: tuple[str, Sequence[str]] | None = None,
     browser_tests: Sequence[str] = (),
     unit_needs_database: bool = False,
+    checks: Sequence[tuple[str, Command]] = (),
 ) -> str:
     """Render a normal, fix, or test-first turn.
 
     A test_first_step supplies Plan-shaped intents, existing_tests paths, and optional correction rows (file, problem).
+    checks are the repository's own checks with their ids, such as "lint" and the command `npm run lint`.
     """
 
     if mode not in {"a", "b"}:
@@ -446,6 +448,16 @@ def turn_packet(
     if unit_needs_database:
         lines.append("- The unit tests need a database, which only the Harness's gate has: it runs them after your turn. "
                      "Do not return BLOCKED because they cannot connect here.")
+    if checks:
+        lines.append("- This repository has more checks. " + (
+            "Your test files must pass them too once the code exists; run one now if it can work without that code."
+            if test_step else
+            "Run each one before you answer and fix what your change broke: the Harness runs them only after all the work "
+            "is merged.") + " If one cannot start in your sandbox, do not return BLOCKED for that.")
+        lines += [f"  - {name} argv `{json.dumps(command.run, ensure_ascii=False)}`"
+                  + (f" in `{command.cwd}`" if command.cwd != "." else "")
+                  + (f" with environment `{json.dumps(dict(command.env), ensure_ascii=False)}`" if command.env else "")
+                  for name, command in checks]
     lines.append(_FORBIDDEN_RULE.replace(
         "{browser_tests}", f"`{shlex.join(browser_tests)}` or other " if browser_tests else ""))
     if test_step:

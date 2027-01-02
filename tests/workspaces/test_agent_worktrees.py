@@ -472,6 +472,83 @@ def test_unit_report_gate_distinguishes_expected_and_unexpected_failures(tmp_pat
         assert result.summary == f"Test-first files without all passing assertions: {file}"
 
 
+@pytest.mark.parametrize(("red", "red_alone", "required", "ok"), [
+    (("a",), (), (), True),
+    (("a",), (), ("a",), True),  # a locked test-first file counts as green after passing alone
+    (("a", "b"), ("b",), (), False),
+    (("a", "b", "c", "d"), (), (), False),  # too many at once: a real fault, nothing runs again
+])
+def test_unit_gate_reruns_a_few_unexpected_failures_alone(tmp_path, monkeypatch, red, red_alone, required, ok):
+    policy = VerificationStagePolicy(get_repo_profile("typescript_fullstack_v1"))
+    store = RuntimeStore(repo_root=tmp_path, runtime_root=tmp_path / "runtime")
+    path = "src/{}.test.ts".format
+    write(tmp_path, "package.json", json.dumps({"scripts": {"typecheck": "fake", "test:unit": "fake"}}))
+    for name in red:
+        write(tmp_path, path(name), "test")
+    alone = []
+
+    def run(argv, *, cwd, **_):
+        if argv[2] == "typecheck":
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        alone.extend(argv[7:])
+        files = ({file: "failed" if file in map(path, red_alone) else "passed" for file in argv[7:]}
+                 or {path(name): "failed" for name in red} | {"src/other.test.ts": "passed"})
+        fake_unit_report(argv, Path(cwd), files)
+        return subprocess.CompletedProcess(argv, int("failed" in files.values()), "", "")
+
+    monkeypatch.setattr(verification.shutil, "which", lambda tool, **options: f"fake-{tool}")
+    monkeypatch.setattr(verification, "run_bounded", run)
+    result = make_merge_gate(store=store, run_id=RUN, verification_policy=policy,
+                             required_green_unit_files=frozenset(map(path, required)))(tmp_path)
+    assert result.ok is ok
+    assert alone == ([] if len(red) > 3 else [path(name) for name in red])
+    if ok:
+        assert "passed when run alone: src/a.test.ts (" in result.summary
+    else:
+        assert result.summary == "Unexpected failing unit test files: " + ", ".join(map(path, red_alone or red))
+
+
+@pytest.mark.parametrize(("second", "red_alone", "ok"), [
+    ((), (), True),  # the second full run passes
+    (("a", "b"), (), True),
+    (("a", "b"), ("b",), False),
+    (("a", "b", "c", "d"), (), False),
+])
+def test_pipeline_looks_again_at_failed_unit_tests_before_it_stops(tmp_path, monkeypatch, second, red_alone, ok):
+    path = "src/{}.test.ts".format
+    write(tmp_path, "package.json", json.dumps({"scripts": {"test:unit": "fake", "build:web": "fake"}}))
+    for name in second:
+        write(tmp_path, path(name), "test")
+    commands = []
+
+    def run(argv, *, cwd, **_):
+        commands.append(argv[7:] or argv[2])
+        if argv[2] != "test:unit":
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        if len(argv) == 3:
+            return subprocess.CompletedProcess(argv, 1, "first failure", "")
+        files = ({file: "failed" if file in map(path, red_alone) else "passed" for file in argv[7:]}
+                 or dict.fromkeys(map(path, second), "failed") | {"src/other.test.ts": "passed"})
+        fake_unit_report(argv, Path(cwd), files)
+        return subprocess.CompletedProcess(argv, int("failed" in files.values()), "", "")
+
+    monkeypatch.setattr(verification.shutil, "which", lambda tool, **options: f"fake-{tool}")
+    monkeypatch.setattr(verification, "run_bounded", run)
+    options = dict(target_path=tmp_path, run_id=RUN, stage_ids=("unit", "frontend_build"),
+                   verification_policy=VerificationStagePolicy(get_repo_profile("typescript_fullstack_v1")))
+    result = verification.VerificationRunner().run_harness_stages(**options, rerun_unit_alone=True)
+    alone = [] if len(second) > 3 else [[path(name)] for name in second]
+    assert commands == ["test:unit", "test:unit", *alone, *(["build:web"] if ok else [])]
+    unit = result.stage_results[0]
+    assert (result.status, unit.status) == (("passed",) * 2 if ok else ("failed",) * 2)
+    assert unit.stdout == "first failure"
+    if ok and second:
+        assert unit.reason.endswith("passed when run alone: src/a.test.ts, src/b.test.ts")
+    commands.clear()
+    assert verification.VerificationRunner().run_harness_stages(**options).status == "failed"
+    assert commands == ["test:unit"]
+
+
 def test_unit_gate_without_result_report_uses_exit_code(tmp_path, monkeypatch):
     store = RuntimeStore(repo_root=tmp_path, runtime_root=tmp_path / "runtime")
     policy = VerificationStagePolicy(get_repo_profile("typescript_fullstack_v1"))

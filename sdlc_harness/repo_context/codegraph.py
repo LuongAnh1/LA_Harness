@@ -14,9 +14,21 @@ import subprocess
 from pathlib import Path
 
 from ..core.errors import HarnessError
+from ..core.process import GIT
 
 DEFAULT_TIMEOUT_SECONDS = 45
 CODEGRAPH_SNAPSHOT_VERSION = "repo_codegraph_snapshot_v1"
+
+
+def hide_index(target_path: Path) -> None:
+    """Giấu `.codegraph/` với Git khi repo không tự bỏ qua nó: CodeGraph để lộ file `.gitignore` của chính nó, mà Phase 4 đòi
+    worktree sạch. Repo đã bỏ qua hoặc đang theo dõi thư mục này thì để nguyên."""
+
+    seen = subprocess.run([*GIT, "status", "--porcelain", "--", ".codegraph"], cwd=str(target_path), capture_output=True)
+    if seen.stdout.startswith(b"??"):
+        (target_path / ".codegraph" / ".gitignore").write_text("*\n", encoding="utf-8")
+
+
 class CodeGraphContextProvider:
     """Chuẩn bị index CodeGraph cho worktree của run."""
 

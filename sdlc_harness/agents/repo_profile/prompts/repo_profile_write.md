@@ -18,8 +18,9 @@ right check to turn red. A guess that looks right but is wrong costs a repair ro
   globs and `NAME=value cmd` do not work. When a script needs such a shell, call the program it wraps and put the variables
   in `env`.
 - `npx` must be followed by `--no-install`.
-- Commands see a small fixed environment, not the owner's variables. A variable the repository needs goes in `env` with a
-  value that is only good for tests. Never write a real secret. If the repository cannot run without a real one, ask.
+- Commands see a small fixed environment that always has `CI=1`, not the owner's variables. A variable the repository needs
+  goes in `env` with a value that is only good for tests. Never write a real secret. If the repository cannot run without a
+  real one, ask.
 
 ## What to write
 
@@ -62,7 +63,8 @@ An example for an imaginary repository; use its shape, not its values:
     "run": ["yarn", "unit"], "timeout": 300,
     "run_all": ["yarn", "unit", "--report", "{report}"],
     "run_file": ["yarn", "unit", "--report", "{report}", "{file}"],
-    "adapter": "library_adapter.py", "suffixes": [".check.ts"], "env": {"SESSION_KEY": "test-only"},
+    "adapter": "library_adapter.py", "suffixes": [".check.ts"],
+    "folders": {"server/src": [".check.ts"], "ui/src": [".check.ts"]}, "env": {"SESSION_KEY": "test-only"},
     "evidence": ["package.json"],
     "samples": {"folder": "server/src", "passed": "…{name}…", "failed": "…{name}…", "skipped": "…{name}…",
                 "syntax": "…", "missing_file": "…{missing}…", "setup": "…", "empty": "…"}
@@ -126,6 +128,10 @@ Rules for every job:
   `{report}`; `run_file` runs exactly the one file `{file}`, a path from the repository root. `run_all` must go on after a file that
   fails or does not load, so that no result is lost.
 - `suffixes` are the endings of the unit test files.
+- `folders` says where a new unit test may go: each folder in which the test command picks up new files, with the endings it
+  picks up there. Read the patterns in the runner's configuration, not where tests happen to be: a folder may have none yet,
+  and a folder that no pattern covers must be left out, even if it holds product code. Take the editable roots themselves
+  when the whole root is covered, never the folder of the browser tests. The Harness puts a test in each and expects it to run.
 - Tests that need the database: add `"needs": ["database"]`. They then get a prepared database through `database.env`.
 - The built-in adapter `vitest` reads the report of Vitest's `json` reporter. For any other tool, or another report, write an
   adapter.
@@ -173,7 +179,8 @@ apply to the samples too.
   and nothing else. Check where the code gets it: a `.env` file or a fixed address in a config file must not win.
 - `migrate` creates the tables in an empty database. `seed` fills in sample data with the `cwd`, `env` and `timeout` of `migrate`;
   running it twice must not add rows twice. No sample data: `"seed": {"status": "not_needed", "reason": "…"}`.
-- `schema_root` and `schema_suffixes` say where the schema files are.
+- `schema_root` and `schema_suffixes` cover every schema file: the one that code is generated from as well as the migrations.
+  Take the folder that holds them all.
 - `sample_accounts` is optional: the table and columns, by their names in the database, that identify the people in the sample
   data. Never a password or token column.
 
@@ -181,13 +188,14 @@ apply to the samples too.
 
 Other checks a change must pass, usually those of the repository's CI: a build, a smoke test. Each has its own `id` in
 snake_case, and `"needs": ["database"]` when it uses the database. Leave out what the other jobs already cover and what
-needs the network or a secret.
+needs the network or a secret. The Harness breaks the syntax of the files under the editable roots and tells the owner which
+checks still pass, so never take a command that hides errors.
 
 ### App
 
 - `processes` start in this order; each must answer at `ready` before the next one starts. `api_url` and `web_url` may contain only
-  the two port placeholders, and may be the same when one process serves both. At least one `ready` address starts with
-  `{api_url}`.
+  the two port placeholders, and `web_url` uses `{web_port}`. At least one `ready` address starts with `{api_url}`.
+- When one process serves both the pages and the API, it listens on `{web_port}`, and `api_url` is the same as `web_url`.
 - `run`, `env` and `ready` may use `{api_port}`, `{web_port}`, `{api_url}`, `{web_url}`, `{database_url}` and `{out_dir}`. The
   Harness picks the ports, and starts several copies at once, so no port, address or output folder may be fixed.
 - When the web app is built with the address of the API inside, add `build`, a command that writes to `{out_dir}`, and serve that
@@ -196,8 +204,13 @@ needs the network or a secret.
 
 ### Browser tests
 
-Only Playwright is supported. `run` runs the whole suite and starts the app the way the repository's config says. `ports` are the
-two ports that the config and the tests expect by default. `folder` must be an editable root of the component `e2e`.
+- Only Playwright is supported. `run` runs the whole suite and starts the app the way the repository's config says. `folder`
+  must be an editable root of the component `e2e`. `suffixes` are only the endings that the config's `testMatch` picks up: the
+  Harness plants a test with each of them, and the suite must run it.
+- `ports` are the two ports that the config and the tests expect by default. To run single tests, the Harness itself starts the
+  app from the `app` section, with `{api_port}` and `{web_port}` set to these numbers.
+- The tests must then find the pages at `web_url`, so its host name must be the one the tests open, for example in `baseURL`.
+  `localhost` and `127.0.0.1` are not the same: a sign-in accepted on one may be refused on the other.
 
 ## Before you reply
 

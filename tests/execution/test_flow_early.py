@@ -489,6 +489,39 @@ def test_protocol_failure_after_one_format_retry_stops_without_a_commit(workspac
     assert (ctx.worktrees.root(1) / "src/a.ts").exists()
 
 
+@pytest.mark.parametrize("answer", ["DONE", "BLOCKED: src/other.test.ts An unrelated test timed out"])
+@pytest.mark.parametrize("recovers", [True, False])
+def test_a_fix_turn_without_changes_checks_the_failed_commit_again(workspace, recovers, answer):
+    _, _, h, _ = workspace
+
+    def worker(role, root, task, read_only):
+        return f"Nothing to repair, the code is right.\n{answer}" if role == "agent-1" and task.startswith("# Fix") else None
+
+    checks = []
+
+    def gate(**options):
+        def check(root):
+            if root == h or not (root / "src/a.ts").is_file():
+                return GREEN
+            checks.append(root)
+            return GREEN if recovers and len(checks) > 1 else RED
+        return check
+
+    ctx = context(workspace, mode="a", callback=worker, gate=gate)
+    result = execute(ctx)
+    turns = [row for row in events(ctx) if row["type"] == "TurnChecked" and row["agent_id"] == "agent-1"]
+    if recovers:
+        assert result.status == "wave_done", result
+        assert [row["result"] for row in turns[:2]] == ["own_gate_failed", "queued"]
+        merged = next(row for row in events(ctx) if row["type"] == "MergeFinished" and row["agent_id"] == "agent-1")
+        assert merged["sha"] == turns[1]["sha"] and merged["carried"] == [turns[0]["sha"]]
+    else:
+        done = answer == "DONE"
+        assert result.status == "stopped" and len(checks) == 2
+        assert ("produced no changes; its gate still fails" if done else answer) in result.reason
+        assert [row["result"] for row in turns] == ["own_gate_failed", "no_changes"][:1 + done]
+
+
 @pytest.mark.parametrize("always_fail", [False, True])
 def test_own_gate_fix_precedes_next_group_and_obeys_budget(workspace, always_fail):
     _, _, h, _ = workspace

@@ -1,0 +1,28 @@
+Use case name: DescribeDiagram
+Description: The owner of a diagram can give it a short description. The description is shown on the diagram's card in the dashboard and can be found with the dashboard search. People the diagram is shared with can read it but cannot change it.
+Participating Actors:
+- Owner: a signed-in user who owns the diagram.
+- Member: a signed-in user the Owner has invited to the diagram, as a viewer or an editor.
+- Other User: a signed-in user who has no access to the diagram.
+Entry conditions: The Owner is signed in and has at least one diagram.
+Flow of events User System:
+1. The Owner opens the dashboard and chooses to edit the description of one of their diagrams from the actions of its card.
+2. The system shows a field with the current description, or an empty field when there is none, and how many characters are left.
+3. The Owner types a description and saves it.
+4. The system stores the description and shows it on the card, under the title.
+5. The Owner types a word of the description in the dashboard search.
+6. The system shows the diagram among the results, together with the diagrams whose title contains that word.
+7. A Member opens their own dashboard and sees the same description on the card of the shared diagram.
+Alternative flows:
+A1. The Owner saves an empty description, or one made only of spaces. The system removes the description and the card looks like the card of a diagram that never had one.
+A2. The Owner cancels. The system keeps the description it had before.
+A3. The description is longer than 280 characters after the spaces around it are removed. The system refuses it with a message and keeps the previous description. This also holds for a request sent directly to the API (HTTP 400).
+A4. A Member sends a request to change the description directly to the API. The system refuses it as forbidden (HTTP 403) and nothing changes.
+A5. An Other User sends such a request. The system answers that the diagram was not found (HTTP 404), as it does for the diagram's other actions.
+A6. The Owner duplicates a diagram that has a description. The copy has the same description.
+Exit conditions:
+- Changing the description does not change the title, the drawing or the version history of the diagram.
+- Diagrams that existed before this feature have no description and keep working as before.
+Quality requirements:
+- The description is plain text: anything that looks like HTML is shown as typed.
+- The actions to edit the description are not offered to a Member.

@@ -66,6 +66,11 @@ def build_parser() -> argparse.ArgumentParser:
     adjust_budget.add_argument("--reason", required=True)
     adjust_budget.add_argument("--runtime-root", default=None)
 
+    restart_design = subparsers.add_parser("restart-design")
+    restart_design.add_argument("--run-id", required=True)
+    restart_design.add_argument("--reason", required=True)
+    restart_design.add_argument("--runtime-root", default=None)
+
     restart_plan = subparsers.add_parser("restart-plan")
     restart_plan.add_argument("--run-id", required=True)
     restart_plan.add_argument("--reason", required=True)
@@ -178,6 +183,7 @@ _COMMAND_ARGUMENTS: dict[str, tuple[str, ...]] = {
         "step_review_decision",
         "step_review_note",
     ),
+    "restart-design": ("run_id", "reason"),
     "restart-plan": ("run_id", "reason"),
     "restart-execution": ("run_id", "reason"),
     "resume-execution": ("run_id", "reason"),

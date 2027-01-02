@@ -15,6 +15,8 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 import re
 
+from ..design.trace import unit_places, unit_test_runs
+
 PLANNER_OUTPUT_NAME = "plan-planner.md"
 CANDIDATE_REASON = "Harness candidate, assumed kept until the Planner decides"
 _ROW = re.compile(r"^\|\s*`?(U-\d+)`?\s*(?:->|→)\s*`?(U-\d+)`?\s*\|\s*\**(keep|drop|add)\**\s*\|\s*(.*?)\s*\|\s*$",
@@ -52,7 +54,8 @@ def requirement_lines(requirement: Mapping[str, list[dict[str, str]]]) -> str:
 
 
 def test_lines(plan_all: Mapping[str, object]) -> str:
-    lines = [f"- {item.get('task') or '?'}: {item['path']} (imports {', '.join(item['units'])})"
+    lines = [f"- {item.get('task') or '?'}: {item['path']}{' (new)' if item.get('new') else ''} "
+             f"({'listed by the Design in' if 'new' in item else 'imports'} {', '.join(item['units'])})"
              for item in plan_all.get("tests") or [] if not item.get("bundle")]
     return "\n".join(lines) or "- none"
 
@@ -145,6 +148,8 @@ def planner_prompt(
         .replace("{{E2E_ROOT}}", roots[0] if roots else "<the e2e folder>")
         .replace("{{E2E_SUFFIX}}", spec_suffixes[0])
         .replace("{{UNIT_SUFFIX}}", unit_suffixes[0])
+        .replace("{{UNIT_FOLDERS}}", f", in one of the places where the test command picks up new files: {unit_places(rules)}"
+                 if rules.get("unit_folders") else "")
         .replace("{{NEW_UNIT_TEST}}", " / ".join(f"`X{suffix}`" for suffix in unit_suffixes))
         .replace("{{UI_CALLERS}}", ui_caller_lines(plan_all))
         .replace("{{TEST_OWNERS}}", owner_instruction)
@@ -223,7 +228,7 @@ def resolve_test(plan_all: Mapping[str, object], path: str, level: str, new: boo
     owner = {path: str(unit["id"]) for unit in plan_all["units"] for path in unit["files"]}
     checks = set(check_files(plan_all))
     system = level in SYSTEM_LEVELS
-    if path in attached and attached[path].get("bundle"):
+    if "new" in attached.get(path, {}):  # a test the Design itself lists, in a product unit or a test-only unit
         if new != attached[path]["new"] or level != "unit":
             return None, f"{path} requires level unit and new={attached[path]['new']}"
         return "attached", ""
@@ -248,6 +253,9 @@ def resolve_test(plan_all: Mapping[str, object], path: str, level: str, new: boo
         if not source or owner[source] in set(plan_all.get("check_units") or []):
             return None, (f"new unit test {path} must be {' or '.join(f'X{item}' for item in unit_suffixes)} next to a "
                           "file X.ts or X.tsx that a unit lists in its Files")
+        if not unit_test_runs(path, rules.get("unit_folders") or {}):
+            return None, (f"new unit test {path} would never run, because the test command picks up new files only in "
+                          f"{unit_places(rules)}: prove this with a unit test there or with level api or ui")
         return owner[source], ""
     if any(path.startswith(root + "/") for root in roots) and any(path.endswith(item) for item in spec_suffixes):
         return "integration", ""
@@ -279,7 +287,7 @@ def planner_issues(
 
     issues = test_owner_issues(parsed, plan_all)
     bundles = {t["bundle"] for t in plan_all.get("tests", ()) if t.get("bundle")}
-    required = {t["path"] for t in plan_all.get("tests", ()) if t.get("bundle")}
+    required = {t["path"] for t in plan_all.get("tests", ()) if "new" in t}  # every test the Design itself lists
     required.update(p for u in plan_all["units"] if u["id"] in bundles for p in u["files"])
     issues.extend(f"Missing Tests intent for Design test {path}"
                   for path in sorted(required - {row["path"] for row in parsed.get("tests", ())}))

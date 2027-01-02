@@ -93,7 +93,8 @@ class _WaveStage:
         else:
             self._record_check(actor, started, result)
             if checked.result == "no_changes" and not result.details.get("fulfilled"):
-                self._fail(actor, "The group turn produced no changes")
+                self._fail(actor, "The group turn produced no changes"
+                           + (f"; its gate still fails: {checked.gate.summary}" if checked.gate else ""))
 
     def _replay_queue(self) -> None:
         self.green = self.record["base_commit"]

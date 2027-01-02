@@ -112,6 +112,28 @@ class FrameTests(unittest.TestCase):
         self.assertNotIn("api/items.ts`, `api/a.ts` (new)", DESIGN)
         self.assertEqual(dt.frame_issues(design, TRACE, ROUTES, exists), [])
 
+    def test_unit_files_follow_the_rules_of_the_repository(self) -> None:
+        # Run UC1 trên flowsketch: Design đặt test ở `shared/`, thư mục mà lệnh unit test của repo không chạy.
+        repo = {"editable_roots": ["api", "db", "shared", "web"], "protected_paths": ["api/tsconfig.json"],
+                "unit_folders": {"api": [".test.ts"], "web": [".test.ts", ".test.tsx"]}, "unit_suffixes": [".test.ts", ".test.tsx"], "browser_folder": "e2e"}
+        self.assertEqual(dt.frame_issues(DESIGN, TRACE, ROUTES, exists, repo), [])
+        for files, expected in (
+            ("`shared/text.ts` (new), `api/text.test.ts` (new)", None),
+            ("`shared/text.ts` (new), `shared/text.test.ts` (new)", "U-2: unit test shared/text.test.ts would never run"),
+            ("`api/text.test.tsx` (new)", "U-2: unit test api/text.test.tsx would never run"),
+            ("`web/text.test.tsx` (new)", None),
+            ("`db/items.ts` (new), `package.json`", "U-2: package.json is outside the folders that may change"),
+            ("`db/items.ts` (new), `api/tsconfig.json`", "U-2: api/tsconfig.json is locked"),
+        ):
+            design = DESIGN.replace("- Files: `db/items.ts` (new)", f"- Files: {files}")
+            issues = dt.frame_issues(design, TRACE, ROUTES, exists, repo)
+            self.assertEqual([issue[:len(expected)] for issue in issues] if expected else issues, [expected] if expected else [])
+            self.assertEqual(dt.frame_issues(design, TRACE, ROUTES, exists), [])  # a record written before the rules
+        lines = dt.repo_lines(repo)
+        for text in ("only under `api/`, `db/`, `shared/`, `web/`", "`api/tsconfig.json`", "`api/` (`.test.ts`), `web/` (`.test.ts`, `.test.tsx`)", "`e2e/`"):
+            self.assertIn(text, lines)
+        self.assertNotIn("unit test", dt.repo_lines({**repo, "unit_folders": {}}))
+
     def test_frame_problems_are_named(self) -> None:
         broken = (
             DESIGN.replace("- Uses: U-3\n`/items`", "- Uses: U-2\n`/items`")  # screen skips the endpoint

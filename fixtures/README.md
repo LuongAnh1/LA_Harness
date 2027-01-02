@@ -8,6 +8,12 @@ Folder này giữ fixture tối thiểu để SDLC Harness Phase 1 có thể ch�
 - Mục đích: input đầu tiên cho slice `use case -> requirement_packet -> checkpoint`.
 - Ghi chú: fixture này chỉ dùng cho MVP/Phase 1. Khi loader ổn, có thể thêm cấu hình để đọc trực tiếp từ dataset bên ngoài.
 
+## FlowSketch UC1
+
+- Nguồn gốc: UC viết cho repo thứ hai `piper5ul/flowsketch` (MIT), dataset `flowsketch`. Dùng để thử Harness trên một repo
+  không do mình viết, với hồ sơ repo do agent lập.
+- Nội dung: chủ sơ đồ thêm mô tả ngắn, hiện ở thẻ và tìm được trên bảng điều khiển (có migration).
+
 ## Conduit UC1-UC5
 
 - Nguồn gốc: UC do owner viết cho repo đích `SDLC_Target_Conduit` (RealWorld "Conduit", profile

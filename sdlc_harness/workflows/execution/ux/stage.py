@@ -269,7 +269,7 @@ class _UxStage:
             with staged_qa_files(self.h, None if self._uses_sa else tests), self.ctx.ux_session(self.h) as session:
                 packet = fix_packet(
                     view, ax=ax, findings=findings, web_package=web_package, ac_web=ac_web, web_url=session["web_url"],
-                    checks=[shell_join(self.commands[stage]) for stage in ("typecheck", "unit")],
+                    checks=[shell_join(self.commands[stage]) for stage in ("typecheck", "unit", *dict(self.repo_checks))],
                     guidance=session["guidance"],
                     journeys=e2e_command(QA_CONFIG),
                     browser_specs=e2e_command(), e2e_folder=tests.folder,

@@ -305,28 +305,11 @@ class HocPlanWorkflow(PlanWorkflowState):
                 run_id=run_id,
             )
         require_phase_worker_pin(state.get("phase_worker_config"), run_id=run_id)
-        run_dir = self.store.run_dir(run_id)
-        stamp = utc_now_iso().replace(":", "").replace("-", "")
-        audit = run_dir / "audit" / f"plan_restart_{stamp}"
-        audit.mkdir(parents=True, exist_ok=False)
-        (audit / "state.json").write_bytes(self.store.state_path(run_id).read_bytes())
-        moved: list[str] = []
-        artifacts = run_dir / "artifacts"
+        artifacts = self.store.run_dir(run_id) / "artifacts"
         extras = ("codex_phase_planner_session_v1.json", "opencode_planner_session_v1.json", "harness_manifest_plan_v1.json")
-        paths = sorted(artifacts.glob("plan_*"))
-        paths.extend(artifacts / name for name in extras if (artifacts / name).is_file())
-        for path in paths:
-            path.rename(audit / path.name)
-            moved.append(path.name)
-        pins = run_dir / "prompts/plan"
-        if pins.is_dir():
-            archived_pins = audit / "prompts/plan"
-            archived_pins.parent.mkdir()
-            pins.rename(archived_pins)
-            moved.append("prompts/plan/")
-        if (run_dir / "plan_execution").is_dir():
-            (run_dir / "plan_execution").rename(audit / "plan_execution")
-            moved.append("plan_execution/")
+        audit, moved = self.store.archive_attempt(
+            run_id, "plan_restart", [*sorted(artifacts.glob("plan_*")), *(artifacts / name for name in extras)],
+            ("prompts/plan", "plan_execution"))
         state = self.store.read_state(run_id)
         latest = {key: value for key, value in _dict_value(state.get("latest_artifacts")).items()
                   if not key.startswith("plan_")}

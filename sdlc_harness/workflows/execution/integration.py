@@ -100,7 +100,7 @@ class _IntegrationStage:
         seed_session = self.ctx.seed_test_session
         with (seed_session(self.h) if seed_session and "browser_e2e" in stage_ids else nullcontext({})) as seed_env:
             result = runner.run_harness_stages(target_path=self.h, run_id=self.ctx.run_id,
-                                               verification_policy=policy, stage_ids=stage_ids,
+                                               verification_policy=policy, stage_ids=stage_ids, rerun_unit_alone=True,
                                                **({"seed_test_env": seed_env} if seed_env else {}))
         log_path = self.ctx.store.write_json_artifact(
             self.ctx.run_id, f"hoc_pipeline_{len(self._actor_events(actor, 'PipelineFinished')) + 1}.json", result.to_dict(),

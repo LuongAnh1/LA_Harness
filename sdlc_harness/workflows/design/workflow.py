@@ -6,7 +6,7 @@ bật nghiệm thu, việc duyệt Requirement cũng khởi động luồng song
     `approve_checkpoint` → `_start_hoc_design` → `_run_hoc_design`
         → `_finish_hoc_design` → `waiting_design_approval`
 
-`continue_design` tiếp tục lượt đang dở. Workflow lưu các phát hiện còn mở cùng
+`continue_design` tiếp tục lượt đang dở. `restart_design` cất bản cũ rồi viết lại từ đầu. Workflow lưu các phát hiện còn mở cùng
 artifact Design cho owner xem trước khi duyệt."""
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ import json
 
 from ...agents.requirement.run_setup import run_values
 from ...core.config import Settings
-from ...workers.phase import require_phase_worker_pin
+from ...workers.phase import phase_worker, require_phase_worker_pin
 from ...core.errors import HarnessError
 from ...storage.runtime import RuntimeStore, utc_now_iso
 from ...verification.policy import verification_policy_for_state
@@ -35,6 +35,8 @@ from .flow import DESIGN_FLOW_VERSION, TRACE_ARTIFACT as HOC_DESIGN_TRACE, run_m
 
 # H-OC runs: these statuses mean the Markdown design flow may resume from its record.
 _HOC_DESIGN_RESUMABLE = frozenset({"design_paused", "design_investigating"})
+# Design chưa được duyệt thì owner còn cho viết lại được.
+_HOC_DESIGN_RESTARTABLE = _HOC_DESIGN_RESUMABLE | {"design_blocked", "waiting_design_approval"}
 # Transport and environment failures pause (continue_run retries the same turn); everything else blocks fail-closed.
 _HOC_DESIGN_PAUSE_CODES = frozenset({"llm_transport_failed", "run_stop_requested", "run_workspace_locked"})
 
@@ -127,6 +129,62 @@ class HocDesignWorkflow(DesignWorkflowState):
             )
         return self._run_hoc_design(run_id=run_id)
 
+    def restart_design(self, *, run_id: str, reason: str) -> dict[str, object]:
+        """Owner cho viết lại Design từ Requirement đã duyệt, bằng phiên agent mới và prompt hiện tại.
+
+        Bản Design cũ, các lượt review và phiên của Designer, reviewer chuyển vào `audit/design_restart_<giờ>/`.
+        Requirement và luồng nghiệm thu giữ nguyên.
+        """
+
+        if not str(reason or "").strip():
+            raise HarnessError("design_restart_reason_required", "A Design restart needs the owner's reason.", run_id=run_id)
+        state = self.store.read_state(run_id)
+        status = str(state.get("status") or "")
+        if not state.get("design_opencode_flow") or status not in _HOC_DESIGN_RESTARTABLE:
+            raise HarnessError(
+                "design_restart_not_allowed",
+                f"Only a Design that is not approved yet can restart, not status {status!r}.",
+                run_id=run_id,
+            )
+        pin = require_phase_worker_pin(state.get("phase_worker_config"), run_id=run_id)
+        # Bản chép của Design cũ trong worktree: bỏ đi để Designer mới không đọc phải. Bản gốc đã nằm trong artifacts.
+        for path in (phase_worker(self.settings, run_id=run_id, pin=pin).worktree() / "docs/sdlc-local").glob("design*"):
+            path.unlink()
+        artifacts = self.store.run_dir(run_id) / "artifacts"
+        # `reviewer_*` là reviewer của Design (g1, global, final); `codex_phase_reviewer_session` thuộc Requirement.
+        sessions = [artifacts / "codex_phase_designer_session_v1.json",
+                    *sorted(artifacts.glob("codex_phase_reviewer_*_session_v1.json"))]
+        audit, moved = self.store.archive_attempt(
+            run_id, "design_restart",
+            [*sorted(artifacts.glob("design_*")), *sessions, artifacts / "harness_manifest_design_v1.json"],
+            ("prompts/design", "design_execution"))
+        state.setdefault("recoveries", []).append(
+            {
+                "code": "restart_design",
+                "from_status": status,
+                "reason": reason,
+                "moved": moved,
+                "audit_dir": self.store.relative(audit),
+                "recovered_at": utc_now_iso(),
+            }
+        )
+        state.update(
+            {
+                "updated_at": utc_now_iso(),
+                "status": "design_investigating",
+                "current_phase": "design_investigating",
+                "latest_artifacts": {key: value for key, value in _dict_value(state.get("latest_artifacts")).items()
+                                     if not key.startswith("design_")},
+                "pending_checkpoint": None,
+                "design_execution": {},
+                "last_error": None,
+                "allowed_next_actions": list(ALLOWED_DESIGN_PAUSED_ACTIONS),
+                "summary_for_user": "Design đang được viết lại theo yêu cầu của anh.",
+            }
+        )
+        self.store.write_state(state)
+        return self._run_hoc_design(run_id=run_id)
+
     def _start_hoc_design(self, *, state: dict[str, object], run_id: str) -> dict[str, object]:
         """The owner approved the Markdown requirement of a Markdown run: freeze it and start the Markdown design."""
 
@@ -189,7 +247,7 @@ class HocDesignWorkflow(DesignWorkflowState):
                 requirement_markdown=markdown,
                 requirement_trace=trace,
                 component_roots={str(key): list(value) for key, value in roots.items()},
-                test_suffixes=verification_policy_for_state(state, run_id=run_id).profile.test_suffixes,
+                profile=verification_policy_for_state(state, run_id=run_id).profile,
                 step_review=self.designer_step_review,
                 phase_worker_config=state.get("phase_worker_config"),
                 reviews=run_values(state, self.settings)["design_reviews"],

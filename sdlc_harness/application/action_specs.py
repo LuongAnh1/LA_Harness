@@ -46,6 +46,12 @@ ACTION_SPECS: dict[str, dict[str, Any]] = {
         "optional": set(),
         "confirmation": "standard",
     },
+    "restart_design": {
+        "command": "restart-design",
+        "required": {"reason"},
+        "optional": set(),
+        "confirmation": "confirm",
+    },
     "restart_plan": {
         "command": "restart-plan",
         "required": {"reason"},

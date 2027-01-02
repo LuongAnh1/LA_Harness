@@ -463,7 +463,7 @@ class _Turns:
         packet = turn_packet(
             self.ctx.plan, tasks, mode=self.ctx.mode, role=actor.id, barrels=self.barrels,
             new_design_files=self.ctx.new_design_files, typecheck=self.commands["typecheck"], unit=self.commands["unit"],
-            browser_tests=self.commands["browser_e2e"], unit_needs_database=self.unit_needs_database,
+            browser_tests=self.commands["browser_e2e"], unit_needs_database=self.unit_needs_database, checks=self.repo_checks,
             events=inbox, fix=fix, extensions=extensions, integration_pass=started.get("integration_pass"),
             integration_facts=self.ctx.integration_facts,
             e2e_command=e2e_command() if self._runs_specs(actor.id, kind) else None,
@@ -591,7 +591,13 @@ class _Turns:
         else:
             reply, (status, selection) = self._formatted(actor, actor.id, root, kind, packet, parse)
             answer, session_id = reply.completion.content, reply.session_id
-        self._check_blocked(status, scope)
+        # Lượt sửa gate trượt của chính agent mà agent không đổi gì (`DONE`), hoặc báo `BLOCKED` vì file trượt nằm ngoài
+        # phần của nó: code có thể đã đúng, nên kiểm lại commit đó một lần ở dưới thay vì dừng run ngay.
+        own_gate_fix = actor.number is not None and route_id is None and started.get("fixes") is not None and any(
+            row.get("sha") == started["fixes"] and row["result"] == "own_gate_failed"
+            for row in self._on_main(self._actor_events, actor, "TurnChecked"))
+        if not own_gate_fix or status.path in scope or git._status(root):
+            self._check_blocked(status, scope)
         if started.get("test_first_version") and session_id != test_first["session_id"]:
             raise _Stopped("Test-first step C did not reuse the step T session")
         details = {"finding_tests": selection} if selection is not None else {}
@@ -720,6 +726,16 @@ class _Turns:
             raise _Stopped(result.error)
         if result.result == "no_changes" and actor.number is None:
             result = git.QueueResult("no_changes", gate=gate(root))
+        elif result.result == "no_changes" and own_gate_fix:
+            # Đạt thì một commit rỗng đưa commit trượt trước đó vào hàng đợi ghép, vì hàng đợi chỉ nhận commit mới.
+            outcome = gate(root)
+            sha = None
+            if outcome.ok:
+                git._git(root, "commit", "--allow-empty", "-m", message)
+                sha = self._head(root)
+            else:
+                self._check_blocked(status, scope)
+            result = git.QueueResult("queued" if outcome.ok else "no_changes", gate=outcome, sha=sha)
         if result.result == "no_changes" and ids is not None:
             previous = self._on_main(self._route_rejections, actor, route_id)
             if ids != set(previous) | details["rejections"].keys():

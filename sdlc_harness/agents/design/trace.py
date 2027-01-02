@@ -154,8 +154,9 @@ def frame_issues(
     requirement_trace: dict[str, object],
     routes: list[str],
     repo_file_exists: Callable[[str], bool],
+    repo: dict[str, object] | None = None,
 ) -> list[str]:
-    """Every mechanical check of the Design frame (plan section 4)."""
+    """Every mechanical check of the Design frame (plan section 4); `repo` is `design_rules` of the run's repository."""
 
     issues: list[str] = []
     defs = blocks(text)
@@ -176,8 +177,9 @@ def frame_issues(
         if status.startswith("modify"):
             # A path never starts with a space or holds a comma: the text between two `(new)` entries is not a path (r5 P8).
             for path in re.findall(r"`([^`\s,][^`,]*)`(?!\s*\(new\))", files):
-                if not repo_file_exists(path.split(":")[0].split("#")[0].strip()):
+                if not repo_file_exists(_bare_path(path)):
                     issues.append(f"{ident}: file {path} does not exist; mark a planned file `(new)`.")
+        issues += _file_rule_issues(ident, files, repo or {})
         served |= set(re.findall(r"\b(?:AC|IMP)-\d+\b", serves))
         refs = field(block, "Decided by")
         decided |= set(re.findall(r"\bD-\d+\b", refs))
@@ -214,6 +216,59 @@ def frame_issues(
                          for i in requirement_trace.get(key) or []}
     known |= set(scenarios(requirement_trace))
     issues += [f"{ref} is referenced but not defined." for ref in sorted(set(_ANY_REF.findall(text)) - known)]
+    return issues
+
+
+def _bare_path(path: str) -> str:
+    return path.split(":")[0].split("#")[0].strip()
+
+
+def _under(path: str, folders: object) -> bool:
+    return any(path == folder or path.startswith(f"{folder}/") for folder in folders or ())
+
+
+def _folders(folders: object) -> str:
+    return ", ".join(f"`{folder}/`" for folder in folders or ())
+
+
+def unit_test_runs(path: str, folders: dict[str, list[str]]) -> bool:
+    """Lệnh unit test của repo có nhận file này không, theo `unit.folders` của hồ sơ. Hồ sơ cũ không khai thì coi là có."""
+
+    return not folders or any(_under(path, [folder]) and path.endswith(tuple(ends)) for folder, ends in folders.items())
+
+
+def unit_places(repo: dict[str, object]) -> str:
+    """Ví dụ: `src/` (`.test.ts`), `web/` (`.test.ts`, `.test.tsx`)."""
+
+    return ", ".join(f"`{folder}/` ({', '.join(f'`{end}`' for end in ends)})" for folder, ends in repo["unit_folders"].items())
+
+
+def repo_lines(repo: dict[str, object]) -> str:
+    """Những điều Designer phải biết về repo, viết thành gạch đầu dòng cho prompt."""
+
+    return "\n".join(line for line, known in (
+        (f"- Files may change, and new files may be added, only under {_folders(repo.get('editable_roots'))}.",
+         repo.get("editable_roots")),
+        ("- These files are locked and no unit may list them, so design without changing them: "
+         + ", ".join(f"`{item}`" for item in repo.get("protected_paths") or ()) + ".", repo.get("protected_paths")),
+        (f"- The unit test command picks up new test files only in these places, with these endings: {unit_places(repo)}. "
+         "A unit test anywhere else would never run. When the code it checks lives elsewhere, put the test in one of these "
+         "folders and import the code from there.", repo.get("unit_folders")),
+        (f"- Browser tests live under `{repo.get('browser_folder')}/`.", repo.get("browser_folder")),
+    ) if known)
+
+
+def _file_rule_issues(ident: str, files: str, repo: dict[str, object]) -> list[str]:
+    """Các file của một unit phải nằm trong vùng được sửa, không bị khóa, và unit test nằm ở nơi repo có chạy test."""
+
+    issues = []
+    for path in (_bare_path(item) for item in re.findall(r"`([^`\s,][^`,]*)`", files)):
+        if repo.get("editable_roots") and not _under(path, repo["editable_roots"]):
+            issues.append(f"{ident}: {path} is outside the folders that may change ({_folders(repo['editable_roots'])}).")
+        elif _under(path, repo.get("protected_paths")):
+            issues.append(f"{ident}: {path} is locked; design the change without it.")
+        elif path.endswith(tuple(repo.get("unit_suffixes") or ())) and not unit_test_runs(path, repo.get("unit_folders") or {}):
+            issues.append(f"{ident}: unit test {path} would never run. The test command picks up new files only in {unit_places(repo)}.")
     return issues
 
 

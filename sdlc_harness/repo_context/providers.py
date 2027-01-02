@@ -59,6 +59,15 @@ def _workspace_packages(root: Path) -> dict[str, str]:
     }
 
 
+def module_specifiers(text: str) -> list[str]:
+    """Mọi tên module mà file import, kể cả `import()` và `require()`; không tính chữ trong chú thích hay chuỗi."""
+
+    return [
+        _IMPORT_TOKENS[token.lastgroup].match(token[0]).groups()[-1]
+        for token in _MODULE_TOKEN.finditer(text) if token.lastgroup in _IMPORT_TOKENS
+    ]
+
+
 def relative_import_closure(
     root: Path, source: str, *, read_text: Callable[[str], str], is_file: Callable[[str], bool],
 ) -> set[str]:
@@ -71,11 +80,7 @@ def relative_import_closure(
         seen.add(path)
         if not path.endswith(_SOURCE_SUFFIXES):
             continue
-        for token in _MODULE_TOKEN.finditer(read_text(path)):
-            pattern = _IMPORT_TOKENS.get(token.lastgroup)
-            if pattern is None:
-                continue
-            specifier = pattern.match(token[0]).groups()[-1]
+        for specifier in module_specifiers(read_text(path)):
             if not specifier.startswith(("./", "../")):
                 continue
             module = _resolve_specifier(root, path, specifier, {}, is_file=is_file)

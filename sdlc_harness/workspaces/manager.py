@@ -24,6 +24,7 @@ from typing import Callable, Iterator
 
 from ..core.config import Settings
 from ..core.errors import HarnessError
+from ..core.process import GIT
 from ..profiles import (
     PROFILE_SNAPSHOT_STATE_KEY, load_and_validate_target_manifest, read_profile_snapshot, resolve_component_roots,
 )
@@ -1035,7 +1036,7 @@ class RunWorkspaceManager:
     ) -> str:
         try:
             completed = subprocess.run(
-                ["git", *args],
+                [*GIT, *args],
                 cwd=str(cwd),
                 check=True,
                 capture_output=True,

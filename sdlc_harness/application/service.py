@@ -115,6 +115,7 @@ class ApplicationService:
                 return self._execute_unlocked(command, settings=settings)
         if name in self.commands or name in {
             "continue-run",
+            "restart-design",
             "restart-plan",
             "restart-execution",
             "resume-execution",
@@ -372,6 +373,11 @@ class ApplicationService:
                 workflow = workflows[node.workflow](settings)
                 return getattr(workflow, node.continue_routes[0].handler)(run_id=run_id)
             raise HarnessError("run_not_continuable", f"Run is not ready for the next Phase 4 step: {run_id}", run_id=run_id)
+        if name == "restart-design":
+            return HocDesignWorkflow(settings).restart_design(
+                run_id=self._required_text(command, "run_id"),
+                reason=self._required_text(command, "reason"),
+            )
         if name == "restart-plan":
             return HocPlanWorkflow(settings).restart_plan(
                 run_id=self._required_text(command, "run_id"),

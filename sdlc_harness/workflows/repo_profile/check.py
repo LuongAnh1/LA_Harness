@@ -18,11 +18,14 @@ from dataclasses import replace
 from datetime import datetime, timezone
 import json
 from pathlib import Path, PurePosixPath
+import re
 import subprocess
 import tempfile
+from urllib.error import HTTPError
 from urllib.request import urlopen
 from uuid import uuid4
 
+from ...agents.design.trace import route_inventory
 from ...core.config import Settings
 from ...core.errors import HarnessError
 from ...core.process import find_codex, run_bounded
@@ -34,7 +37,8 @@ from ...verification.runner import VerificationResult, VerificationRunner, run_d
 from ...verification.unit_report import missing_new_module
 from ..execution.engine.e2e import database_client, fresh_run_database, run_selected_tests
 from ..execution.qa.copies import _port_free, _resolve, _stop, pick_ports, start_app
-from .compare import compare
+from ..execution.qa.evidence import _report_specs
+from .compare import compare, unit_roots
 
 LOST_TEST_FIRST = "Repo không dùng được bước viết test trước code"  # đầu một dòng trong `notes`
 _FAILURES = (HarnessError, OSError, ValueError, KeyError, subprocess.TimeoutExpired)
@@ -98,6 +102,18 @@ def require_check_tools(settings: Settings, *, database: bool, sandbox: bool) ->
         raise HarnessError("repo_profile_check_unavailable", "Docker does not answer; the database needs it.")
     if sandbox and find_codex() is None:
         raise HarnessError("repo_profile_check_unavailable", "Codex CLI was not found; the unit adapter needs its sandbox.")
+
+
+def require_browser(root: Path) -> None:
+    """Repo đã cài xong mà máy chưa có đúng bản Chromium của nó thì báo lỗi của máy: agent sửa hồ sơ cũng không có thêm
+    trình duyệt."""
+
+    done = run_bounded(_resolve(("node", "-e", "console.log(require('@playwright/test').chromium.executablePath())")),
+                       cwd=str(root), env=allowed_environment(), timeout=60)
+    browser = done.stdout.strip()
+    if not done.returncode and browser and not Path(browser).is_file():
+        raise HarnessError("repo_profile_check_unavailable", f"This machine lacks the browser of the repo's Playwright "
+                           f"({browser}). Run `npx playwright install chromium` in the repo, then start again.")
 
 
 def check_repo_profile(settings: Settings, *, repo: Path, profile: RepoProfile, ref: str = "HEAD",
@@ -208,6 +224,8 @@ class _Trial:
         profile = self.profile
         if profile.install and not self.prove("install", self.install):
             return
+        if profile.app or profile.browser_tests:
+            require_browser(self.root)
         if profile.static_check:
             self.prove("static_check", self.static_check)
         if profile.unit and not profile.unit.needs_database:
@@ -254,6 +272,25 @@ class _Trial:
         finally:
             for path in files:
                 (self.root / path).unlink(missing_ok=True)
+
+    @contextmanager
+    def broken(self) -> Iterator[None]:
+        """Thêm một dòng sai cú pháp vào cuối mọi file agent được sửa, xong thì trả lại như cũ.
+
+        Trừ file mà bước cài và bước sinh mã đọc, ví dụ schema.prisma: hỏng thì hai bước đó đỏ trước, lệnh kiểm chưa kịp chạy."""
+
+        roots = tuple(f"{root}/" for component in self.profile.project.components for root in component.editable_roots)
+        kept = {name for job in (self.profile.install, self.profile.generate) if job for name in (job.trigger, *job.inputs)}
+        files = {path: path.read_bytes() for path in (self.root / name for name in self.tracked
+                                                      if name.startswith(roots) and name not in kept) if path.is_file()}
+        try:
+            for path, data in files.items():
+                if b"\0" not in data:  # bỏ qua ảnh và file nhị phân khác
+                    path.write_bytes(data + b"\n= sdlc probe (;\n")
+            yield
+        finally:
+            for path, data in files.items():
+                path.write_bytes(data)
 
     # Các hàm dưới đây cùng tên với việc trong hồ sơ. Phần đầu là Chạy thử, phần sau là Thử sai.
 
@@ -334,9 +371,34 @@ class _Trial:
                 continue
             self.row("unit", f"Thử sai: file mẫu {kind} chạy riêng", problem)
 
-        with self.planted(files):
+        # Đặt một test đúng vào từng chỗ của vùng sửa. Chỗ hồ sơ khai thì test phải chạy, cả khi chạy riêng lẫn chạy tất cả.
+        declared = [(folder, suffix) for folder, ends in unit.folders for suffix in ends]
+        places = {(folder, suffix): f"{folder}/sdlc-probe-{token}-place{suffix}"
+                  for folder, suffix in dict.fromkeys((*declared, *((root, end) for root in unit_roots(self.profile) for end in unit.suffixes)))}
+        extra = dict.fromkeys(places.values(), dict(unit.samples)["passed"].replace("{name}", name))
+        unheard = {}
+        for place in declared:
+            with self.planted({places[place]: extra[places[place]]}):
+                items = self._unit(places[place]).unit_files
+            if _sample_problem("passed", next((item for item in items if item["path"] == places[place]), None), name, absent):
+                unheard[place] = "chạy riêng file"
+
+        with self.planted({**files, **extra}):
             stage, plain = self._unit(), self.stages("unit")
         seen = {item["path"]: item for item in stage.unit_files}
+        for place, path in places.items():
+            runs = not _sample_problem("passed", seen.get(path), name, absent)
+            if place in declared and not runs:
+                unheard.setdefault(place, "chạy tất cả")
+            elif place not in declared and runs:
+                folder, suffix = place
+                if used := next((item for item in sorted(existing) if item.startswith(f"{folder}/") and item.endswith(suffix)), None):
+                    unheard[place] = f"hồ sơ chưa khai, mà repo đang có {used}"
+                else:
+                    self.notes.append(f"Test {suffix} đặt ở {folder} cũng chạy, nhưng hồ sơ không khai, nên agent sẽ không đặt test mới ở đó.")
+        self.row("unit", "Thử sai: folders khai đúng nơi nhận test mới", "\n".join(
+            f"{folder} với đuôi {suffix}: {why if why.startswith('hồ sơ') else f'test mới không được chạy khi {why}'}"
+            for (folder, suffix), why in unheard.items()))
         problems = [f"{kind}: {problem}" for kind, path in paths.items() if path in files
                     and (problem := _sample_problem(kind, seen.get(path), name, absent))]
         problems += [f"mất kết quả của {path}" for path in sorted(existing - seen.keys())[:5]]
@@ -348,7 +410,17 @@ class _Trial:
         for check in self.profile.checks:
             if check.needs_database is needs_database:
                 result = self.stages(check.check_id)
-                self.row("checks", f"Chạy thử: {check.check_id}", "" if result.status == "passed" else _output(result))
+                if not self.row("checks", f"Chạy thử: {check.check_id}", "" if result.status == "passed" else _output(result)):
+                    continue
+                with self.broken():
+                    result = self.stages(check.check_id)
+                if result.status == "passed":
+                    # Không chặn: `service_health` của Conduit chỉ đọc file cấu hình, và máy không phân biệt được với lệnh nuốt lỗi.
+                    self.notes.append(f"Bước {check.check_id} vẫn xanh khi mọi file code đều sai cú pháp: hoặc nó chỉ kiểm thứ khác, "
+                                      "ví dụ file cấu hình, hoặc lệnh bỏ qua lỗi.")
+                    continue
+                self.row("checks", f"Thử sai: {check.check_id} đỏ khi code hỏng",
+                         "" if result.stage_results else f"chưa chạy tới lệnh này\n{_output(result)}")
 
     def _tables(self) -> dict[str, dict]:
         """{tên bảng: {rows, columns}} của database Harness cấp cho lần kiểm này."""
@@ -403,6 +475,29 @@ class _Trial:
             raise ValueError(f"Không mở được {url} bằng Playwright của repo: {done.stderr.strip()[-600:]}")
         return json.loads(done.stdout)
 
+    def _note_wrong_routes(self, api_url: str) -> None:
+        """Ghi chú khi danh sách route API mà Harness sẽ đưa cho Design không khớp với app đang chạy.
+
+        Chỉ gọi route GET, vì các lệnh khác có thể ghi dữ liệu. Route sai là route mà app trả lời 404 y như một địa chỉ bịa ra."""
+
+        def answer(path: str) -> tuple[int, str]:
+            try:
+                with urlopen(api_url + path, timeout=20) as reply:
+                    return reply.status, ""
+            except HTTPError as exc:
+                return exc.code, exc.read(2000).decode("utf-8", "replace").replace(path, "")
+            except OSError:  # quá giờ hay đứt kết nối thì không kết luận được gì
+                return 0, ""
+
+        roots = [root for item in self.profile.project.components if item.component_id == "api" for root in item.editable_roots]
+        routes = route_inventory(self.root, {"api": roots}, self.profile.unit.suffixes if self.profile.unit else ())
+        nowhere = answer(f"/sdlc-probe-{uuid4().hex[:8]}")
+        wrong = [route for route in routes if route.startswith("GET ") and "*" not in route and nowhere[0] == 404
+                 and answer(re.sub(r":\w+\??", "sdlc-probe", route[4:])) == nowhere]
+        if not routes or wrong:
+            self.notes.append("Danh sách route API đưa cho Design có thể sai: " + (
+                f"app không nhận {', '.join(wrong)}" if wrong else "Harness không đọc được route nào từ code của thành phần api") + ".")
+
     def app(self) -> None:
         app, database = self.profile.app, self.profile.database
         scoped = run_scoped_env(self.run_id, database) if database else {}
@@ -421,6 +516,7 @@ class _Trial:
                 return
             with urlopen(web_url, timeout=30) as page:
                 self.row("app", "Chạy thử: bật được ở cổng khác mặc định", "" if page.status < 400 else f"{web_url}: {page.status}")
+            self._note_wrong_routes(api_url)
             api = [process for process, item in zip(processes, app.processes, strict=True) if item in app.api_processes]
             if len(api) == len(processes):
                 return  # một chương trình phục vụ cả web lẫn API thì trang không thể gọi nhầm
@@ -443,8 +539,49 @@ class _Trial:
     def _selected(self, tests: list[dict]) -> list[dict]:
         return run_selected_tests(self.root, tests, run_id=self.run_id, policy=self.policy, store=self.store)
 
+    def _first_error(self, rows: list[dict]) -> str:
+        """Nơi Harness đã bật app và lỗi Playwright ghi cho test đầu tiên trong `rows`, để agent khỏi đoán vì sao đỏ."""
+
+        app, tests = self.profile.app, self.profile.browser_tests
+        values = app.values(api_port=tests.api_port, web_port=tests.web_port, database_url="")
+        log = json.loads((self.store.repo_root / rows[0]["log_ref"]).read_text(encoding="utf-8"))
+        errors = [result["error"].get("message", "") for spec in _report_specs(log["tests"][0]["report"]["suites"])
+                  for case in spec["tests"] for result in case["results"] if result.get("error")]
+        error = re.sub(r"\x1b\[[0-9;]*m", "", errors[0])[:800] if errors else "không có lỗi nào được ghi"
+        return f"Harness đã bật app ở web_url {values['web_url']}, api_url {values['api_url']}. Playwright ghi: {error}"
+
     def browser_tests(self) -> None:
+        """Chạy vài test trước: chỉ mất khoảng một phút, còn chạy cả bộ có repo mất hơn mười phút."""
+
         tests = self.profile.browser_tests
+        existing = [path for path in self.tracked if path.startswith(f"{tests.folder}/") and path.endswith(tests.suffixes)]
+        probe = f"{tests.folder}/sdlc-probe-{uuid4().hex[:8]}{tests.suffixes[0]}"
+        chosen = [{"path": probe, "line": number, "level": "ui"} for number, line in enumerate(_BROWSER_PROBE.splitlines(), 1)
+                  if line.startswith("test(")]
+        # File test nhỏ nhất có sẵn: Harness bật app ở hai cổng ghi trong hồ sơ, test phải tìm thấy app ở đó.
+        specs = sorted((path for path in existing if not path.endswith(tests.seed_suffix) and not any(
+                            word in (self.root / path).read_text(encoding="utf-8") for word in (".skip(", ".fixme(", ".fail("))),
+                       key=lambda path: (self.root / path).stat().st_size)
+        chosen += [{"path": path, "line": None, "level": "ui"} for path in specs[:1]]
+        if self.profile.database:
+            fresh_run_database(self.root, store=self.store, run_id=self.run_id, verification_policy=self.policy)
+        with self.planted({probe: _BROWSER_PROBE}):
+            rows = self._selected(chosen)
+        statuses = [row["status"] for row in rows]
+        if not self.row("browser_tests", "Thử sai: chạy riêng một ca đúng và một ca sai", "" if statuses[:2] == ["passed", "failed"]
+                        else f"cần passed rồi failed, nhận được {statuses[:2]}. {self._first_error(rows)}"):
+            return
+        if specs:
+            # Khai sai cổng thì lần nào cũng đỏ. Test chập chờn của repo thì không: Conduit có một ca đỏ 4/10 lần (30-12-2026).
+            again = self._selected(chosen[2:] * 4) if statuses[2] != "passed" else []
+            if any(row["status"] == "passed" for row in again):
+                self.notes.append(f"{specs[0]} chập chờn: đỏ lần đầu, chạy lại thì có lần xanh ({again[0]['log_ref']})")
+                again = []
+            if not self.row("browser_tests", "Chạy thử: test có sẵn chạy được khi Harness bật app", again and
+                            f"{specs[0]} đỏ cả năm lần ({again[0]['log_ref']}). {self._first_error(again)}\n"
+                            "App phải trả lời ở đúng cổng và tên máy mà test mở: xem mục app và browser_tests.ports."):
+                return
+
         result = self._suite()
         if result.status != "passed":
             first, result = result, self._suite()
@@ -452,26 +589,14 @@ class _Trial:
                 self.notes.append(f"Test trình duyệt đỏ lần đầu, chạy lại thì xanh: {_output(first)}")
         if not self.row("browser_tests", "Chạy thử: test có sẵn đều xanh", "" if result.status == "passed" else _output(result)):
             return
-        probe = f"{tests.folder}/sdlc-probe-{uuid4().hex[:8]}{tests.suffixes[0]}"
-        chosen = [{"path": probe, "line": number, "level": "ui"} for number, line in enumerate(_BROWSER_PROBE.splitlines(), 1)
-                  if line.startswith("test(")]
-        # File test nhỏ nhất có sẵn: Harness bật app ở hai cổng ghi trong hồ sơ, test phải tìm thấy app ở đó.
-        specs = sorted((path for path in self.tracked if path.startswith(f"{tests.folder}/") and path.endswith(tests.suffixes)
-                        and not path.endswith(tests.seed_suffix) and not any(
-                            word in (self.root / path).read_text(encoding="utf-8") for word in (".skip(", ".fixme(", ".fail("))),
-                       key=lambda path: (self.root / path).stat().st_size)
-        chosen += [{"path": path, "line": None, "level": "ui"} for path in specs[:1]]
-        with self.planted({probe: _BROWSER_PROBE}):
-            statuses = [row["status"] for row in self._selected(chosen)]
+        # Chỉ để lại file test cài vào, nên lượt này không tốn thời gian chạy cả bộ. Các file kia không cần nữa.
+        for path in existing:
+            (self.root / path).unlink()
+        probes = [probe, *(probe.removesuffix(tests.suffixes[0]) + f"-{index}{suffix}" for index, suffix in enumerate(tests.suffixes[1:], 2))]
+        with self.planted(dict.fromkeys(probes, _BROWSER_PROBE)):
             red = self._suite()
-        self.row("browser_tests", "Thử sai: chạy riêng một ca đúng và một ca sai",
-                 "" if statuses[:2] == ["passed", "failed"] else f"cần passed rồi failed, nhận được {statuses[:2]}")
-        if specs:
-            # Khai sai cổng thì lần nào cũng đỏ. Test chập chờn của repo thì không: Conduit có một ca đỏ 4/10 lần (30-12-2026).
-            again = self._selected(chosen[2:] * 4) if statuses[2] != "passed" else []
-            if any(row["status"] == "passed" for row in again):
-                self.notes.append(f"{specs[0]} chập chờn: đỏ lần đầu, chạy lại thì có lần xanh ({again[0]['log_ref']})")
-                again = []
-            self.row("browser_tests", "Chạy thử: test có sẵn chạy được khi Harness bật app", again and
-                     f"{specs[0]} đỏ cả năm lần ({again[0]['log_ref']}); hai cổng ở browser_tests.ports có đúng là cổng test gọi tới?")
-        self.row("browser_tests", "Thử sai: lệnh thường phải đỏ khi có test hỏng", "lệnh vẫn xanh" if red.status == "passed" else "")
+        # Không thấy file test nào thì lệnh cũng đỏ, nên phải đòi nó nêu tên file cài vào, đủ từng đuôi hồ sơ khai.
+        unheard = [path for path in probes if PurePosixPath(path).name not in red.stdout + red.stderr]
+        self.row("browser_tests", "Thử sai: lệnh thường phải đỏ khi có test hỏng", "lệnh vẫn xanh" if red.status == "passed" else unheard and
+                 f"báo đỏ nhưng không nêu {', '.join(unheard)}. Lệnh có chạy mọi file trong {tests.folder}, với đủ các đuôi "
+                 f"{', '.join(tests.suffixes)}, và in tên test hỏng không?\n{_output(red)}")

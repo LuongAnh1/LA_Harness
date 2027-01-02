@@ -90,7 +90,7 @@ def _record(settings) -> dict:
 
 def _wrong_types() -> dict:
     value = _profile()
-    value["static_check"]["run"] = [sys.executable, "tools/types.py", "src/api"]
+    value["static_check"]["run"] = [sys.executable, "tools/types.py", "src/api", "shared"]
     return value
 
 
@@ -161,7 +161,7 @@ def test_an_answer_that_cannot_be_applied_leaves_the_question_open(settings, rep
     record = _record(settings)
     assert error.value.error_code == "repo_profile_onboarding_failed" and "static_check" in record["last_error"]["message"]
     assert record["status"] == "waiting_approval" and record["questions"] == [QUESTION] and len(record["rounds"]) == 4
-    assert record["profile"]["static_check"]["run"][-1] == "src/web"
+    assert record["profile"]["static_check"]["run"][-2:] == ["src/web", "shared"]
 
 
 def test_a_forbidden_command_goes_back_to_the_agent_and_other_errors_stop(settings, repo, agent, monkeypatch):

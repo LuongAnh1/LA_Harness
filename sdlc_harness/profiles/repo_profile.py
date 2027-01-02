@@ -108,6 +108,9 @@ class UnitTests:
     suffixes: tuple[str, ...]  # đuôi tên file unit test, ví dụ ".test.ts"
     needs_database: bool  # True thì Harness dựng một database riêng cho mỗi lần chạy unit test
     adapter_source: str | None = None  # nội dung file .py ở trên; chạy trong sandbox. Bộ có sẵn thì None
+    # Nơi đặt được unit test mới: thư mục, và các đuôi file mà lệnh test nhận ở đó. Conduit nhận ".test.tsx" trong apps/
+    # nhưng không nhận trong packages/. Hồ sơ ghim trong run cũ chưa có mục này thì rỗng, và Harness không kiểm nơi đặt test.
+    folders: tuple[tuple[str, tuple[str, ...]], ...] = ()
     sample_folder: str | None = None  # thư mục đặt các file mẫu khi thử, ví dụ "apps/api/src"
     # Mã nguồn của từng file mẫu, theo tên ở SAMPLE_KINDS. Harness thay {name} bằng tên test ngẫu nhiên, và thay
     # {missing} bằng tên một file không tồn tại, ví dụ: import { x } from "./{missing}";
@@ -448,7 +451,7 @@ def _needs_database(row: dict[str, Any], name: str) -> bool:
 
 def _unit(value: object) -> UnitTests:
     command = _command(value, "unit", extra={"run_all", "run_file", "adapter", "suffixes"},
-                       optional={"needs", "adapter_source", "samples"})
+                       optional={"needs", "adapter_source", "samples", "folders"})
     run_all = _strings(value["run_all"], "unit.run_all", frozenset({"report"}))
     run_file = _strings(value["run_file"], "unit.run_file", frozenset({"report", "file"}))
     if "{report}" not in "".join(run_all) or not all(slot in "".join(run_file) for slot in ("{report}", "{file}")):
@@ -461,9 +464,14 @@ def _unit(value: object) -> UnitTests:
         raise _invalid("Repo profile unit.adapter_source belongs to an adapter that is a .py file.")
     else:
         _require_identifier(adapter, field_name="unit.adapter")
+    suffixes = _suffixes(value, "unit.suffixes")
+    folders = tuple((_require_repo_path(path, field_name="unit.folders"), _strings(ends, f"unit.folders.{path}"))
+                    for path, ends in _object(value.get("folders", {}), "unit.folders").items())
+    if unknown := sorted({end for _, ends in folders for end in ends} - set(suffixes)):
+        raise _invalid(f"Repo profile unit.folders uses endings that unit.suffixes lacks: {unknown}")
     folder, samples = _samples(value["samples"]) if "samples" in value else (None, ())
     return UnitTests(command=command, run_all=run_all, run_file=run_file, adapter=adapter, adapter_source=source,
-                     suffixes=_suffixes(value, "unit.suffixes"), needs_database=_needs_database(value, "unit"),
+                     suffixes=suffixes, needs_database=_needs_database(value, "unit"), folders=folders,
                      sample_folder=folder, samples=samples)
 
 

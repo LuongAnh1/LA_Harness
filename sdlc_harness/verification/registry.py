@@ -34,6 +34,8 @@ PROFILED_ENV_ALLOWLIST = (
     "USERPROFILE",
     "APPDATA",
     "LOCALAPPDATA",
+    "ProgramFiles",  # Playwright tìm Chrome cài sẵn ở đây khi cấu hình của repo ghi channel "chrome"
+    "ProgramFiles(x86)",
 )
 PROFILED_FIXED_ENV = (
     ("CI", "1"),

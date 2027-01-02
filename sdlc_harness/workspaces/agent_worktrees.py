@@ -17,6 +17,7 @@ from uuid import uuid4
 
 from ..core.config import Settings
 from ..core.errors import HarnessError
+from ..core.process import GIT
 from ..verification.policy import VerificationStagePolicy
 from ..verification.runner import VerificationRunner, VerificationStageResult
 from .manager import RunWorkspaceManager, unlink_directory_links
@@ -309,7 +310,7 @@ class AgentWorktrees:
 
     def _git(self, root: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[bytes]:
         try:
-            result = subprocess.run(["git", *args], cwd=root, capture_output=True, check=False)
+            result = subprocess.run([*GIT, *args], cwd=root, capture_output=True, check=False)
         except OSError as exc:
             raise self._error(f"Could not start Git ({args[0]}).") from exc
         if check and result.returncode:

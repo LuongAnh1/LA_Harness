@@ -1,10 +1,12 @@
 """Đọc dữ kiện từ worktree và profile đã ghim để Phase 3 phân loại các cạnh trong Plan.
 
 `agents/plan/task_graph.py` phân loại quan hệ `Uses` của Design theo bằng chứng trong repo. Dữ kiện gồm
-package sở hữu file, các phụ thuộc trong `package.json`, file chạy kiểm toàn hệ (kể cả e2e),
+package sở hữu file, các phụ thuộc trong `package.json` (hoặc câu import thật, khi nhiều thành phần
+nằm chung một gói), file chạy kiểm toàn hệ (kể cả e2e),
 đầu vào sinh mã và package dùng kết quả, cùng các module chỉ xuất lại tên từ nơi khác.
 Thứ tự middleware cho biết cạnh `reliance` nào cần Planner quyết định giữ hoặc bỏ.
 
+    `design_rules` → vùng được sửa, file bị khóa, nơi chạy test, đưa cho Designer trước khi chọn file
     `repo_facts_for_profile` → `build_repo_facts` → `RepoFacts`
     `stage_entry_files` → lần theo script npm để tìm file được chạy
     `reliance_candidates` → `after_mount_middleware` → các cạnh đề xuất cho Planner
@@ -24,15 +26,17 @@ import shlex
 
 from ..profiles.repo_profile import RepoProfile
 from .landscape import after_mount_middleware
-from .providers import _IMPORT, _REEXPORT, _defining_file, _imported_names, _resolve_specifier, _workspace_packages
-from .manifests import package_workspaces
+from .providers import (
+    _IMPORT, _REEXPORT, _defining_file, _imported_names, _resolve_specifier, _split_package, _workspace_packages,
+    module_specifiers,
+)
+from .manifests import SKIPPED_PARTS, package_workspaces
 
 PLAN_FACTS_SCHEMA_VERSION = "plan_repo_facts_v1"
 CHECK_COMPONENT_IDS = ("e2e",)
 GENERATED_SOURCE_PREPARATION = "generated_source_setup"
 GATE_STAGE_IDS = ("typecheck", "unit")
 _SOURCE_SUFFIXES = (".ts", ".tsx", ".mts")
-_SKIPPED_PARTS = frozenset({"node_modules", "generated", "dist", "build", "coverage", ".codegraph"})
 _MAX_SCRIPT_DEPTH = 5
 _MAX_IMPORTER_DEPTH = 4
 _RUNNERS = frozenset({"tsx", "node", "ts-node"})
@@ -62,9 +66,13 @@ class RepoFacts:
     # one of `schema_suffixes` (any suffix when empty) share one task.
     schema_roots: tuple[str, ...] = ()
     schema_suffixes: tuple[str, ...] = ()
+    unit_folders: Mapping[str, Sequence[str]] = field(default_factory=dict)  # `unit.folders` của hồ sơ repo
+    # Gói npm cộng các thư mục thành phần, khi nhiều thành phần chung một gói (`_split_packages`), ví dụ
+    # ("", "server", "shared", "src"). Rỗng khi mỗi thành phần có gói riêng: `imports` khi đó tính theo gói.
+    code_dirs: tuple[str, ...] = ()
 
     def package_of(self, path: str) -> str:
-        return package_of(path, self.package_dirs)
+        return package_of(path, self.code_dirs or self.package_dirs)
 
     @classmethod
     def from_dict(cls, data: Mapping[str, object]) -> RepoFacts:
@@ -92,6 +100,8 @@ class RepoFacts:
             check_roots=tuple(str(item) for item in data.get("check_roots") or ()),
             schema_roots=tuple(str(item) for item in data.get("schema_roots") or ()),
             schema_suffixes=tuple(str(item) for item in data.get("schema_suffixes") or ()),
+            unit_folders=dict(data.get("unit_folders") or {}),
+            code_dirs=tuple(str(item) for item in data.get("code_dirs") or ()),
         )
 
     def to_dict(self) -> dict[str, object]:
@@ -114,6 +124,8 @@ class RepoFacts:
             "check_roots": list(self.check_roots),
             "schema_roots": list(self.schema_roots),
             "schema_suffixes": list(self.schema_suffixes),
+            "unit_folders": {folder: list(ends) for folder, ends in self.unit_folders.items()},
+            "code_dirs": list(self.code_dirs),
         }
 
 
@@ -133,6 +145,22 @@ def package_of(path: str, package_dirs: Iterable[str]) -> str:
     return best
 
 
+def _editable_roots(component_roots: Mapping[str, Sequence[str]]) -> tuple[str, ...]:
+    return tuple(sorted({item.rstrip("/") for roots in component_roots.values() for item in roots}))
+
+
+def design_rules(profile: RepoProfile, component_roots: Mapping[str, Sequence[str]]) -> dict[str, object]:
+    """Những điều hồ sơ repo quy định mà Designer phải biết trước khi chọn file."""
+
+    return {
+        "editable_roots": list(_editable_roots(component_roots)),
+        "protected_paths": list(profile.project.protected_paths),
+        "unit_suffixes": list(profile.unit.suffixes),
+        "unit_folders": {folder: list(ends) for folder, ends in profile.unit.folders},
+        "browser_folder": profile.browser_tests.folder,
+    }
+
+
 def build_repo_facts(
     target_path: Path,
     unit_files: Mapping[str, Sequence[str]],
@@ -148,6 +176,7 @@ def build_repo_facts(
     e2e_suffixes: Sequence[str] = (),
     schema_roots: Sequence[str] = (),
     schema_suffixes: Sequence[str] = (),
+    unit_folders: Mapping[str, Sequence[str]] | None = None,
 ) -> RepoFacts:
     """Facts for the units' files. `stage_argvs` are ``(argv, cwd)`` pairs of the pinned verification stages."""
 
@@ -169,6 +198,9 @@ def build_repo_facts(
     for trigger in triggers:
         owner = package_of(trigger, dirs)
         consumers |= {owner} | _dependents(owner, imports)
+    code_dirs, imports = _split_packages(
+        root, component_roots, check_component_ids, workspaces, dirs, imports, tuple(test_suffixes))
+    consumers = {directory for directory in code_dirs or dirs if package_of(directory, dirs) in consumers}
     check_roots = [
         root_path.rstrip("/")
         for component in check_component_ids
@@ -182,7 +214,10 @@ def build_repo_facts(
     )
     barrels = frozenset(path for path in all_files if (root / path).is_file() and is_barrel((root / path).read_text(
         encoding="utf-8", errors="replace")))
-    editable = tuple(sorted({item.rstrip("/") for roots in component_roots.values() for item in roots}))
+    editable = _editable_roots(component_roots)
+    # Gói gốc chứa cả các gói con, nên chỉ đọc những thư mục thành phần nằm thẳng trong nó.
+    sources = [item for item in dirs if item] + [
+        folder for folder in editable if not package_of(folder, dirs) and folder not in check_roots]
     return RepoFacts(
         package_dirs=tuple(dirs),
         imports=imports,
@@ -193,15 +228,79 @@ def build_repo_facts(
         editable_roots=editable,
         protected_paths=tuple(protected_paths),
         gate_stage_ids=tuple(gate_stage_ids),
-        reliance_candidates=tuple(reliance_candidates(root, files_by_unit, dirs, tuple(test_suffixes))),
-        tests=tuple(existing_tests(root, files_by_unit, dirs, check_roots, entries, tuple(test_suffixes))),
+        reliance_candidates=tuple(reliance_candidates(root, files_by_unit, sources, tuple(test_suffixes))),
+        tests=tuple(existing_tests(root, files_by_unit, sources, check_roots, entries, tuple(test_suffixes))),
         test_suffixes=tuple(test_suffixes),
         unit_suffixes=tuple(unit_suffixes),
         e2e_suffixes=tuple(e2e_suffixes),
         check_roots=tuple(check_roots),
         schema_roots=tuple(clean_path(item).rstrip("/") for item in schema_roots),
         schema_suffixes=tuple(schema_suffixes),
+        unit_folders=dict(unit_folders or {}),
+        code_dirs=code_dirs,
     )
+
+
+def _split_packages(
+    root: Path, component_roots: Mapping[str, Sequence[str]], check_component_ids: Sequence[str],
+    workspaces: Sequence[Mapping[str, object]], dirs: Sequence[str], imports: Mapping[str, frozenset[str]],
+    test_suffixes: tuple[str, ...],
+) -> tuple[tuple[str, ...], dict[str, frozenset[str]]]:
+    """Chia gói npm chứa nhiều thành phần theo thư mục thành phần, quan hệ lấy từ câu import thật.
+
+    Ví dụ repo chỉ có một `package.json`, với `server`, `src` (web) và `shared`: nếu tính theo gói thì trang web bị coi
+    là import server và cả use case dồn vào một agent. Thật ra `src` chỉ import `shared`, còn gặp server qua HTTP.
+    Trả về `((), imports)` khi mỗi thành phần đã có gói riêng.
+    """
+
+    inside: dict[str, dict[str, str]] = {}  # gói -> {thư mục: thành phần}
+    for component, roots in component_roots.items():
+        for folder in (clean_path(item).rstrip("/") for item in roots):
+            package = package_of(folder, dirs)
+            if folder not in {package, "."}:
+                inside.setdefault(package, {})[folder] = component
+    parts = {package: {package, *folders} for package, folders in inside.items()
+             if len(set(folders.values()) - set(check_component_ids)) > 1}
+    if not parts:
+        return (), dict(imports)
+    code_dirs = tuple(sorted({*dirs, *(part for group in parts.values() for part in group)}))
+
+    def widen(packages: Iterable[str]) -> set[str]:
+        return {part for package in packages for part in parts.get(package, {package})}
+
+    result = {package: frozenset(widen(allowed)) for package, allowed in imports.items()}
+    declared = {
+        posixpath.dirname(str(item["manifest"])): {*item["dependencies"], *item["dev_dependencies"]} for item in workspaces
+    }
+    for package, group in parts.items():
+        outside = {package, *(widen(imports[package]) - group)}
+        for folder in group - {package}:
+            result[folder] = frozenset(
+                {folder} | outside | _imported_parts(root, folder, group, code_dirs, declared[package], test_suffixes))
+    return code_dirs, result
+
+
+def _imported_parts(
+    root: Path, folder: str, group: set[str], code_dirs: Sequence[str], declared: set[str], test_suffixes: tuple[str, ...],
+) -> set[str]:
+    """Các thư mục cùng gói mà code trong `folder` import; file test không tính.
+
+    Gặp bí danh đường dẫn (`@/x`, `~/x`, `shared/x`) thì không biết nó trỏ đi đâu, nên coi như import mọi thư mục.
+    """
+
+    names = {posixpath.basename(part) for part in group if part}
+    found: set[str] = set()
+    for source in _source_files(root, [folder], test_suffixes):
+        if package_of(source, code_dirs) != folder:
+            continue
+        for specifier in module_specifiers((root / source).read_text(encoding="utf-8", errors="replace")):
+            name = _split_package(specifier)[0]
+            if specifier.startswith("."):
+                target = posixpath.normpath(posixpath.join(posixpath.dirname(source), specifier))
+                found.add(package_of(target, code_dirs))
+            elif name not in declared and (specifier[0] in "@~#$/" or name in names):
+                return set(group)
+    return found & group
 
 
 def repo_facts_for_profile(
@@ -233,6 +332,7 @@ def repo_facts_for_profile(
         e2e_suffixes=profile.browser_tests.suffixes,
         schema_roots=(profile.database.schema_root,),
         schema_suffixes=profile.database.schema_suffixes,
+        unit_folders=dict(profile.unit.folders),
     )
 
 
@@ -320,7 +420,7 @@ def _source_files(root: Path, dirs: Sequence[str], test_suffixes: tuple[str, ...
         for path in base.rglob("*"):
             relative = path.relative_to(root).as_posix()
             parts = set(relative.split("/"))
-            if (path.suffix in _SOURCE_SUFFIXES and path.is_file() and not parts & _SKIPPED_PARTS
+            if (path.suffix in _SOURCE_SUFFIXES and path.is_file() and not parts & SKIPPED_PARTS
                     and not path.name.endswith(test_suffixes)):
                 files.add(relative)
     return sorted(files)
@@ -451,7 +551,7 @@ def existing_tests(
             continue
         for path in base.rglob("*"):
             relative = path.relative_to(root).as_posix()
-            if path.is_file() and path.name.endswith(tuple(test_suffixes)) and not set(relative.split("/")) & _SKIPPED_PARTS:
+            if path.is_file() and path.name.endswith(tuple(test_suffixes)) and not set(relative.split("/")) & SKIPPED_PARTS:
                 candidates.add(relative)
     result: list[dict[str, object]] = []
     checks = {p for p in unit_files if p in entries or any(p.startswith(r.rstrip("/") + "/") for r in check_roots)}

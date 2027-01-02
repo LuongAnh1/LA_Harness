@@ -12,6 +12,7 @@ Mỗi lần ghi sẽ thay file đích bằng bản tạm đã ghi xong.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -85,6 +86,28 @@ class RuntimeStore:
         if not filename or Path(filename).name != filename:
             raise HarnessError("runtime_write_failed", f"Invalid artifact filename: {filename}", run_id=run_id)
         return self.run_dir(run_id) / "artifacts" / filename
+
+    def archive_attempt(self, run_id: str, name: str, artifacts: Iterable[Path], folders: Iterable[str]) -> tuple[Path, list[str]]:
+        """Cất lần làm cũ của một phase vào `audit/<name>_<giờ>/`, kèm bản chép `state.json`, để phase làm lại từ đầu.
+
+        `folders` tính từ thư mục run, ví dụ "prompts/plan". Trả về thư mục cất và tên những gì đã chuyển vào.
+        """
+
+        run_dir = self.run_dir(run_id)
+        audit = run_dir / "audit" / f"{name}_{utc_now_iso().replace(':', '').replace('-', '')}"
+        audit.mkdir(parents=True, exist_ok=False)
+        (audit / "state.json").write_bytes(self.state_path(run_id).read_bytes())
+        moved = []
+        for path in artifacts:
+            if path.exists():
+                path.rename(audit / path.name)
+                moved.append(path.name)
+        for folder in folders:
+            if (run_dir / folder).is_dir():
+                (audit / folder).parent.mkdir(parents=True, exist_ok=True)
+                (run_dir / folder).rename(audit / folder)
+                moved.append(f"{folder}/")
+        return audit, moved
 
     def relative(self, path: Path) -> str:
         """Đường dẫn relative để JSON không lộ path tuyệt đối của máy anh."""

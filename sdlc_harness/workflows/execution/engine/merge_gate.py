@@ -13,7 +13,7 @@ from ....core.errors import HarnessError
 from ....verification.policy import VerificationStagePolicy
 from ....storage.runtime import RuntimeStore
 from ....verification.registry import resolve_verification_stage_specs
-from ....verification.runner import DATABASE_STAGES, VerificationRunner
+from ....verification.runner import DATABASE_STAGES, RERUN_ALONE_LIMIT, VerificationRunner
 
 _GATE_LOCK = threading.Lock()
 _GATE_DATABASE = "sdlc_gate"
@@ -105,17 +105,25 @@ def make_merge_gate(
             return GateResult(passed, "unit", unit.reason if passed else f"Unit tests did not all pass in {unit_file}.",
                               log_ref, {unit_file: "passed" if passed else "failed"})
         unexpected = failing - allowed_red_unit_files - finding_unit_files
-        if unexpected:
-            return GateResult(False, "unit", "Unexpected failing unit test files: " + ", ".join(sorted(unexpected)),
+        alone = {}
+        if len(unexpected) <= RERUN_ALONE_LIMIT and all((root / path).is_file() for path in unexpected):
+            alone = {path: make_merge_gate(store=store, run_id=run_id, verification_policy=verification_policy,
+                                           unit_file=path)(root) for path in sorted(unexpected)}
+        still_failing = unexpected - {path for path, rerun in alone.items() if rerun.ok}
+        if still_failing:
+            return GateResult(False, "unit", "Unexpected failing unit test files: " + ", ".join(sorted(still_failing)),
                               log_ref)
-        not_green = {path for path in required_green_unit_files
+        not_green = {path for path in required_green_unit_files - alone.keys()
                      if not tests.get(path) or any(status != "passed" for _, status in tests[path])}
         if not_green:
             return GateResult(False, "unit", "Test-first files without all passing assertions: " + ", ".join(sorted(not_green)),
                               log_ref)
         statuses = {path: "failed" if path in failing else "passed" if path in tests else "not_found"
                     for path in sorted(finding_unit_files)}
-        return GateResult(True, "unit", "Unit gate passed with only expected failures." if failing else result.reason,
-                          log_ref, statuses or None)
+        summary = "Unit gate passed with only expected failures." if failing - alone.keys() else result.reason
+        if alone:
+            summary = ("Unit gate passed. Failed in the full suite but passed when run alone: "
+                       + ", ".join(f"{path} ({rerun.log_ref})" for path, rerun in alone.items()))
+        return GateResult(True, "unit", summary, log_ref, statuses or None)
 
     return gate

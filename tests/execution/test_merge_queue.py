@@ -6,6 +6,7 @@ import subprocess
 
 import pytest
 
+from sdlc_harness.workflows.execution.engine import merge_queue
 from sdlc_harness.workflows.execution.engine.merge_queue import (
     Commit,
     GateResult,
@@ -16,6 +17,8 @@ from sdlc_harness.workflows.execution.engine.merge_queue import (
     check_turn,
     merge_commit,
 )
+from sdlc_harness.workspaces.agent_worktrees import AgentWorktrees
+from sdlc_harness.workspaces.manager import RunWorkspaceManager
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git is required")
 
@@ -70,6 +73,25 @@ def attributes(root: Path, *barrels: str) -> Path:
     path = root.parent / "run attributes"
     path.write_text(attributes_content(barrels), encoding="utf-8", newline="\n")
     return path
+
+
+@pytest.mark.parametrize("run_git", [
+    merge_queue._git,
+    lambda root, *args: AgentWorktrees._git(None, root, *args),
+    lambda root, *args: RunWorkspaceManager._git(None, root, *args, error_code="git", run_id="run"),
+], ids=["merge-queue", "agent-worktrees", "run-workspace"])
+def test_hooks_of_the_target_repo_do_not_run_on_harness_commits(repo, run_git):
+    hooks = repo.parent / "hooks"
+    for name in ("pre-commit", "post-checkout", "pre-merge-commit"):
+        write_files(hooks, {name: "#!/bin/sh\nexit 1\n"})
+        (hooks / name).chmod(0o755)
+    git(repo, "config", "core.hooksPath", str(hooks))
+    write_files(repo, {"src/red.test.ts": "red\n"})
+    git(repo, "add", "--all")
+    assert subprocess.run(["git", "commit", "-m", "by hand"], cwd=repo, capture_output=True).returncode
+    run_git(repo, "commit", "-m", "by the Harness")
+    run_git(repo, "worktree", "add", "-b", "other", str(repo.parent / "other"), "HEAD")
+    assert git(repo.parent / "other", "log", "-1", "--format=%s") == "by the Harness"
 
 
 def green(_root: Path) -> GateResult:

@@ -75,6 +75,38 @@ class EdgeTypeTests(unittest.TestCase):
         self.assertEqual(write_scope(plan, ["integration"], barrels=[]), {spec})
         self.assertEqual(plan["checks"]["issues"], [])
 
+    def test_unit_tests_listed_in_a_product_unit_become_its_test_intents(self) -> None:
+        from sdlc_harness.agents.execution.scope import write_scope
+        from sdlc_harness.agents.execution.turn import turn_test_intents
+        from sdlc_harness.agents.plan import planner
+
+        old, new = "apps/api/src/feed.test.ts", "apps/api/src/editor.test.ts"
+        design = trace(("U-1", ["apps/api/src/feed.ts", old], []), ("U-2", ["apps/api/src/draft.ts", old], []),
+                       ("U-3", ["apps/api/src/editor.ts", f"{new} (new)"], []))
+        repo = facts(test_suffixes=(".test.ts", ".spec.ts"), unit_suffixes=(".test.ts",))
+        candidates = pg.build_plan_graph(design, repo, k=3)
+        self.assertEqual([g["units"] for g in candidates["groups"]], [["U-1", "U-2"], ["U-3"]])  # one shared test file
+        self.assertEqual([g["weight"] for g in candidates["groups"]], [2.5, 2.0])
+        lines = planner.test_lines(candidates)
+        self.assertIn(f"{old} (listed by the Design in U-1, U-2)", lines)
+        self.assertIn(f"{new} (new) (listed by the Design in U-3)", lines)
+        self.assertEqual(planner.resolve_test(candidates, old, "unit", False), ("attached", ""))
+        self.assertEqual(planner.resolve_test(candidates, new, "unit", True), ("attached", ""))
+        for path, level, is_new in ((old, "unit", True), (new, "unit", False), (old, "api", False)):
+            self.assertIsNone(planner.resolve_test(candidates, path, level, is_new)[0])
+        rows = (f"## Tests\n| AC-1 | unit | - | {old} | the feed |\n", f"| AC-1 | unit | - | {new} (new) | the editor |\n")
+        missing = f"Missing Tests intent for Design test {new}"
+        requirement = {"acs": [{"id": "AC-1"}], "imps": []}
+        self.assertIn(missing, planner.planner_issues(planner.parse_planner(rows[0]), candidates, requirement))
+        parsed = planner.parse_planner("".join(rows))
+        self.assertNotIn(missing, planner.planner_issues(parsed, candidates, requirement))
+        plan = pg.build_plan_graph(design, repo, k=3, test_intents=planner.test_intents(parsed, candidates))
+        self.assertEqual([(i["path"], i["task"]) for i in plan["test_intents"]], [(old, "G-1"), (new, "G-2")])
+        self.assertEqual([i["path"] for i in turn_test_intents(plan, ["G-2"])], [new])
+        self.assertEqual(write_scope(plan, ["G-2"], barrels=[]), {"apps/api/src/editor.ts", new})
+        self.assertEqual([g["new_tests"] for g in plan["groups"]], [[], [new]])
+        self.assertEqual(plan["checks"]["issues"], [])
+
     def test_types_come_from_packages_and_facts(self) -> None:
         t = trace(
             SCHEMA,

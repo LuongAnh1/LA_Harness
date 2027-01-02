@@ -209,7 +209,7 @@ class _LockedTests:
             packet = turn_packet(
                 self.ctx.plan, tasks, mode=self.ctx.mode, role=actor.id, barrels=self.barrels,
                 new_design_files=self.ctx.new_design_files, typecheck=self.commands["typecheck"],
-                browser_tests=self.commands["browser_e2e"], unit_needs_database=self.unit_needs_database,
+                browser_tests=self.commands["browser_e2e"], unit_needs_database=self.unit_needs_database, checks=self.repo_checks,
                 unit=self.commands["unit"], events=inbox, extensions=extensions, protected_paths=self.protected_paths,
                 test_first_step={"intents": intents, "existing_tests": existing, "correction": correction},
             ) + self_check

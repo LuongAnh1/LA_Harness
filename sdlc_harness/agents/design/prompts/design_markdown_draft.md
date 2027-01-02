@@ -37,6 +37,12 @@ that crosses several units to the integration stage and say so under Notes.
 
 {{SCENARIOS}}
 
+## What this repository allows
+
+Every file a unit lists under Files follows these rules; the Harness checks them.
+
+{{REPO}}
+
 ## Existing routes of the repository
 
 Every route below must appear, written exactly as listed (for example `GET /api/articles/feed` or `/editor/:slug`),

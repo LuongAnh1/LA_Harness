@@ -25,6 +25,7 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
+from ....core.process import GIT
 from ....repo_context.plan_facts import _COMMENTS, barrel_statements, is_barrel
 from ....repo_context.providers import _REEXPORT
 
@@ -180,7 +181,7 @@ def _git(
     root: Path, *args: str, check: bool = True, env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[bytes]:
     try:
-        process = subprocess.run(["git", *args], cwd=root, capture_output=True, check=False, env=env)
+        process = subprocess.run([*GIT, *args], cwd=root, capture_output=True, check=False, env=env)
     except OSError as exc:
         raise _GitError(str(exc)) from exc
     if check and process.returncode:

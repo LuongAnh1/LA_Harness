@@ -25,7 +25,7 @@ from ..run_intake import ALLOWED_REQUIREMENT_DRAFTING_ACTIONS, RunIntake
 from ...agents.requirement.answers import resolve_clarification_answer
 from ...agents.requirement.run_setup import ROUTES, default_setup, owner_setup, presets, run_values
 from ...agents.requirement.source_tools import RequirementSourceCatalog
-from ...repo_context import CodeGraphContextProvider
+from ...repo_context import CodeGraphContextProvider, hide_index
 from ...sources.fixtures import UseCaseSource
 from ...workspaces.manager import RunWorkspaceManager
 from .flow import (
@@ -90,6 +90,7 @@ class HocRequirementWorkflow(RunIntake):
         worktree = Path(workspace.worktree_path)
         if not (worktree / ".codegraph").exists():
             CodeGraphContextProvider().prepare_index(worktree)
+        hide_index(worktree)
         # The error handler needs the workspace identity just persisted by create_for_run.
         current_state = self.store.read_state(run_id)
         state.clear()

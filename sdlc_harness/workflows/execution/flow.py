@@ -113,6 +113,9 @@ class _Execution(_BaseStage, _WaveStage, _IntegrationStage, _FinalReviewStage, _
         self.seq = 0
         specs = resolve_verification_stage_specs(ctx.verification_policy)
         self.commands = {spec.stage_id: spec.argv for spec in specs}
+        # Bước kiểm cần database thì agent bị cấm chạy, nên không đưa cho agent.
+        self.repo_checks = [(check.check_id, check.command) for check in ctx.verification_policy.profile.checks
+                            if not check.needs_database]
         self.unit_needs_database = any(spec.stage_id == "unit" and spec.run_scoped for spec in specs)
         self.generate = next(((spec.trigger_path, spec.argv) for spec in resolve_verification_preparation_specs(
             ctx.verification_policy) if spec.preparation_id == "generated_source_setup"), None)

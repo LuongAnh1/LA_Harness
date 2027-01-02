@@ -122,12 +122,12 @@ def snapshot_for_new_run(settings: Settings) -> ProfileSnapshotV1:
         files = config_files(profile, repo, commit)
     except _FAILURES as exc:
         raise HarnessError("workspace_fetch_failed", f"Could not read {branch} of {repo}: {exc}") from exc
-    if files == row["files"]:
+    if files == row["files"] and profile.unit.folders:  # hồ sơ duyệt trước khi có mục này thì phải xét lại
         return snapshot
     report = check_repo_profile(settings, repo=repo, profile=profile, ref=commit)
     if not report["ok"]:
         failed = "; ".join(f"{item['function']}: {item['check']}" for item in report["rows"] if item["status"] == "failed")
-        raise HarnessError("repo_profile_stale", f"The repo's configuration changed and profile v{row['version']} no longer works "
+        raise HarnessError("repo_profile_stale", f"Profile v{row['version']} no longer fits the repo or this Harness "
                            f"({failed}). Run onboard-repo again. Report: {report['report']}")
     _record_proof(settings, row, files, report)
     return replace(snapshot, test_first=report["test_first"])

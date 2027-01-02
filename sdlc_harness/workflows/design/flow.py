@@ -26,6 +26,8 @@ from ...agents.design import self_check
 from ...agents.design import trace as dt
 from ...core.config import Settings
 from ...core.errors import HarnessError
+from ...profiles.repo_profile import RepoProfile
+from ...repo_context.plan_facts import design_rules
 from ...workers.answers import LlmCompletion
 from ...workers.phase import CodexPhaseWorker, phase_worker
 from ...workers.step_review import LlmStepReviewRequired, ReviewableLlmClient
@@ -86,7 +88,7 @@ def run_markdown_design(
     requirement_markdown: str,
     requirement_trace: dict[str, object],
     component_roots: dict[str, list[str]],
-    test_suffixes: tuple[str, ...],
+    profile: RepoProfile,
     step_review: dict[str, object],
     acceptance_enabled: bool = False,
     phase_worker_config: dict[str, str] | None = None,
@@ -97,7 +99,7 @@ def run_markdown_design(
     flow = _DesignFlow(
         settings=settings, store=store, run_id=run_id,
         requirement_markdown=requirement_markdown, requirement_trace=requirement_trace,
-        component_roots=component_roots, test_suffixes=test_suffixes, step_review=step_review, acceptance_enabled=acceptance_enabled,
+        component_roots=component_roots, profile=profile, step_review=step_review, acceptance_enabled=acceptance_enabled,
         phase_worker_config=phase_worker_config, reviews=reviews,
     )
     write_phase_manifest(store, settings, run_id, "design", models=phase_worker_config or {},
@@ -115,7 +117,7 @@ class _DesignFlow:
         requirement_markdown: str,
         requirement_trace: dict[str, object],
         component_roots: dict[str, list[str]],
-        test_suffixes: tuple[str, ...],
+        profile: RepoProfile,
         step_review: dict[str, object],
         acceptance_enabled: bool,
         phase_worker_config: dict[str, str] | None = None,
@@ -129,7 +131,7 @@ class _DesignFlow:
         self.requirement_markdown = requirement_markdown
         self.trace = requirement_trace
         self.scenarios = dt.scenarios(requirement_trace)
-        self.component_roots, self.test_suffixes = component_roots, test_suffixes
+        self.component_roots, self.profile = component_roots, profile
         self.acceptance_enabled = acceptance_enabled
         self.record_path = store.artifact_path(run_id, FLOW_RECORD)
         self.record = self._read_record()
@@ -143,8 +145,9 @@ class _DesignFlow:
         req_ref = self.designer.stage("design-requirements", ".md", self.requirement_markdown)
         design_ref = self.designer.local_ref(DESIGN_NAME)
         if "routes" not in self.record:
-            self.record["routes"] = dt.route_inventory(
-                self.designer.worktree(), self.component_roots, self.test_suffixes)
+            root = self.designer.worktree()
+            self.record["routes"] = dt.route_inventory(root, self.component_roots, self.profile.test_suffixes)
+            self.record["repo"] = design_rules(self.profile, self.component_roots)
             self._write_record()
         self.repo_exists = self.designer.repo_file_checker()
 
@@ -199,6 +202,7 @@ class _DesignFlow:
             self._template("design_markdown_draft.md")
             .replace("{{REQ_REF}}", req_ref).replace("{{DESIGN_REF}}", design_ref)
             .replace("{{SCENARIOS}}", "\n".join(lines)).replace("{{ROUTES}}", routes)
+            .replace("{{REPO}}", dt.repo_lines(self.record.get("repo") or {}))
         )
 
         def call(prompt: str) -> tuple[LlmCompletion, dict[str, object], tuple[str, ...]]:
@@ -248,7 +252,7 @@ class _DesignFlow:
             prompt = (
                 f"The Harness checked the frame of your design at {design_ref} mechanically and found these issues:\n"
                 + "\n".join(f"- {issue}" for issue in current["frame_issues"])
-                + "\n\nFix only these: complete or correct the frame fields and links (Uses, Serves, Decided by, "
+                + "\n\nFix only these: complete or correct the frame fields and links (Files, Uses, Serves, Decided by, "
                 "Scenario paths, route mentions, requirement decisions) so that they state what the units already do. "
                 "Do not change any behavior, branch, decision or ID for this."
                 + "".join(f" You may also edit {ref} to fix an issue about it." for ref in extra_refs)
@@ -374,12 +378,13 @@ class _DesignFlow:
                     before: str = "") -> str:
         """Stage the Harness frame check for this turn and say how to run it (owner 2026-12-03, r5 P9)."""
 
-        data = {"trace": self.trace, "routes": self.record["routes"], "findings": list(findings), "before": before}
+        data = {"trace": self.trace, "routes": self.record["routes"], "findings": list(findings), "before": before,
+                "repo": self.record.get("repo")}
         input_ref = self.designer.stage("design-self-check", ".json", json.dumps(data, ensure_ascii=False))
         script_ref = self.designer.stage("design-self-check", ".py", self_check.script(input_ref))
         args = design_ref + (f" {response_ref}" if response_ref else "")
         return (f"Before answering, run the Harness frame check: `python {script_ref} {args}`. It prints every frame "
-                "issue the Harness would reject (unit fields, Uses links, served ACs, routes, scenario paths"
+                "issue the Harness would reject (unit fields, file rules, Uses links, served ACs, routes, scenario paths"
                 + (", response lines" if response_ref else "") + "). Fix each issue, run it again, and answer only "
                 "when it prints OK.")
 
@@ -810,7 +815,7 @@ class _DesignFlow:
     # Plumbing ------------------------------------------------------------------------------------------------------
 
     def _frame_issues(self, text: str) -> list[str]:
-        return dt.frame_issues(text, self.trace, self.record["routes"], self.repo_exists)
+        return dt.frame_issues(text, self.trace, self.record["routes"], self.repo_exists, self.record.get("repo"))
 
     def _audit(self, worker: CodexPhaseWorker, session_id: str, role: str) -> None:
         """Fail closed when a file tool of the turn touched a path outside the run worktree (owner, 2026-11-26)."""

@@ -9,7 +9,7 @@ from sdlc_harness.application.hoc_read import _lock_held, _path
 
 PROCESS_ACTIONS = frozenset({
     "answer_markdown_questions", "choose_run_setup", "approve_checkpoint", "continue_run", "rerun_qa", "rerun_ux",
-    "restart_plan", "rerun_qa_review", "acceptance_lane", "preview_app", "onboard_repo", "answer_repo_profile",
+    "restart_design", "restart_plan", "rerun_qa_review", "acceptance_lane", "preview_app", "onboard_repo", "answer_repo_profile",
 })
 
 

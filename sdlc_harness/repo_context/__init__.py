@@ -6,6 +6,6 @@
 `plan_facts.py` thu thập các dữ kiện của repository và profile để lập đồ thị task.
 `providers.py` phân giải import và các file tái xuất tên trong mã TypeScript."""
 
-from .codegraph import CodeGraphContextProvider
+from .codegraph import CodeGraphContextProvider, hide_index
 
-__all__ = ["CodeGraphContextProvider"]
+__all__ = ["CodeGraphContextProvider", "hide_index"]

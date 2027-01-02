@@ -78,6 +78,12 @@
     ],
     "adapter": "vitest",
     "suffixes": [".test.ts", ".test.tsx"],
+    "folders": {
+      "apps/web/src": [".test.ts", ".test.tsx"],
+      "apps/api/src": [".test.ts", ".test.tsx"],
+      "packages/contracts/src": [".test.ts"],
+      "packages/db/src": [".test.ts"]
+    },
     "evidence": ["package.json", "vitest.config.ts"],
     "samples": {
       "folder": "apps/api/src",
@@ -145,7 +151,7 @@
     "timeout": 300,
     "folder": "tests/e2e",
     "config": "playwright.config.ts",
-    "suffixes": [".spec.ts", ".spec.tsx"],
+    "suffixes": [".spec.ts"],
     "ports": {"api_port": 3001, "web_port": 4173},
     "evidence": ["package.json", "playwright.config.ts"]
   }

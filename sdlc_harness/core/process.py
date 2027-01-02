@@ -11,6 +11,9 @@ from typing import Callable
 
 
 _KILL_GRACE_SECONDS = 10
+# Mọi lệnh Git của Harness trên repo đích tắt hook của repo. Ví dụ husky hay simple-git-hooks chạy cả bộ test trước mỗi
+# commit, nên commit một test còn đỏ (bước viết test trước) sẽ bị chặn.
+GIT = ("git", "-c", "core.hooksPath=/dev/null")
 
 
 def run_bounded(

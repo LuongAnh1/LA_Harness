@@ -17,11 +17,14 @@ from unittest.mock import patch
 from sdlc_harness.core.config import load_settings
 from sdlc_harness.core.errors import HarnessError
 from sdlc_harness.events import event_scope
+from sdlc_harness.profiles import get_repo_profile
+from sdlc_harness.repo_context.plan_facts import design_rules
 from sdlc_harness.workers.answers import LlmCompletion
 from sdlc_harness.workers.phase import phase_worker, pin_phase_worker
 from sdlc_harness.workers.step_review import LlmStepReviewRequired
 from sdlc_harness.storage.runtime import RuntimeStore
 from sdlc_harness.workflows.design import flow as flow
+from sdlc_harness.workflows.design import workflow as design_workflow
 from sdlc_harness.workflows.design.workflow import HocDesignWorkflow
 from tests._support import bound_profile_snapshot
 from tests.workers.test_codex import phase_runner, phase_worktree
@@ -117,6 +120,7 @@ class FakeWorker:
         flat = " ".join(task.split())  # prompts wrap lines; match phrases across the wrap
         if "# Design the change" in task:
             kind = "draft"
+            assert "only under `api/`, `db/`, `web/`" in flat and "package.json" in flat  # the repository's own rules
             # N6: the old seed rule ("never undo what users have since done") drove seed rewrites UC4 never asked for.
             assert "undo or remove what users have since done" not in flat
             assert "must never delete or change records that users created" in flat
@@ -210,6 +214,11 @@ class DesignFlowTests(unittest.TestCase):
         self.store.run_dir(RUN_ID).mkdir(parents=True)
         self.patch = patch.object(flow, "phase_worker", FakeWorker)
         self.patch.start()
+        # The fake repository keeps its code in api, db and web, not in the folders of the Conduit profile.
+        rules = patch.object(flow, "design_rules",
+                             lambda profile, _roots: {**design_rules(profile, {"app": ["api", "db", "web"]}), "unit_folders": {"api": [".test.ts"]}})
+        rules.start()
+        self.addCleanup(rules.stop)
 
     def tearDown(self) -> None:
         self.patch.stop()
@@ -219,7 +228,7 @@ class DesignFlowTests(unittest.TestCase):
         return flow.run_markdown_design(
             settings=self.settings, phase_worker_config=pin_phase_worker(self.settings), store=self.store, run_id=RUN_ID,
             requirement_markdown="# Requirements\n", requirement_trace=TRACE,
-            component_roots={}, test_suffixes=(".test.ts",), step_review=review, **setup,
+            component_roots={}, profile=get_repo_profile("typescript_fullstack_v1"), step_review=review, **setup,
         )
 
     def test_a_run_without_design_reviews_goes_from_the_frame_check_to_the_trace(self) -> None:
@@ -261,6 +270,52 @@ class DesignFlowTests(unittest.TestCase):
         self.assertEqual(response["last_error"]["error_code"], "run_stop_requested")
         self.assertIn("continue_run", response["allowed_next_actions"])
         self.assertEqual(response["summary_for_user"], "Đã dừng theo yêu cầu của owner. Chạy tiếp bằng continue_run.")
+
+    def test_restart_design_archives_the_old_attempt_and_writes_a_new_design(self) -> None:
+        trace = self.store.write_json_artifact(RUN_ID, "req.json", TRACE)
+        md = trace.with_suffix(".md")
+        md.write_text("# Requirement", encoding="utf-8")
+        requirement_session = self.store.write_json_artifact(RUN_ID, "codex_phase_reviewer_session_v1.json", {"thread_id": "req"})
+        sessions = ("codex_phase_designer_session_v1.json", "codex_phase_reviewer_g1_session_v1.json")
+        for name in sessions:
+            self.store.write_json_artifact(RUN_ID, name, {"thread_id": "old"})
+        self.store.write_state({
+            "run_id": RUN_ID, "phase_worker_config": pin_phase_worker(self.settings), "design_opencode_flow": flow.DESIGN_FLOW_VERSION,
+            "profile_snapshot": bound_profile_snapshot(),
+            "latest_artifacts": {"requirement_trace": str(trace)},
+            "approved_artifacts": {"requirement_trace": str(trace), "requirement_markdown": str(md)}})
+        workflow = HocDesignWorkflow(self.settings)
+        with patch.object(design_workflow, "phase_worker", FakeWorker):
+            self.assertEqual(workflow._run_hoc_design(run_id=RUN_ID)["status"], "waiting_design_approval")
+            before = self.store.state_path(RUN_ID).read_bytes()
+            with self.assertRaises(HarnessError) as error:
+                workflow.restart_design(run_id=RUN_ID, reason=" ")
+            self.assertEqual(error.exception.error_code, "design_restart_reason_required")
+            self.assertEqual(self.store.state_path(RUN_ID).read_bytes(), before)
+            first = len(FakeWorker.calls)
+            leftover = FakeWorker.root / "docs/sdlc-local/design-review-old.md"
+            leftover.write_text("old review", encoding="utf-8")
+            response = workflow.restart_design(run_id=RUN_ID, reason="tests in the wrong folder")
+        self.assertEqual(response["status"], "waiting_design_approval")
+        self.assertEqual(sorted(FakeWorker.calls[first:]), sorted(FakeWorker.calls[:first]))  # every turn ran again
+        self.assertFalse(leftover.exists())
+        recovery = self.store.read_state(RUN_ID)["recoveries"][-1]
+        self.assertEqual((recovery["code"], recovery["from_status"], recovery["reason"]),
+                         ("restart_design", "waiting_design_approval", "tests in the wrong folder"))
+        audit = self.store.repo_root / recovery["audit_dir"]
+        self.assertEqual((audit / "state.json").read_bytes(), before)
+        for name in (*sessions, flow.FLOW_RECORD, flow.TRACE_ARTIFACT, "harness_manifest_design_v1.json",
+                     "prompts/design/design_markdown_draft.md"):
+            self.assertTrue((audit / name).is_file(), name)
+        for name in sessions:
+            self.assertFalse(self.store.artifact_path(RUN_ID, name).exists())
+        self.assertTrue(requirement_session.is_file() and trace.is_file())
+
+        state = self.store.read_state(RUN_ID)
+        self.store.write_state({**state, "status": "implementation_planning"})
+        with self.assertRaises(HarnessError) as error:
+            workflow.restart_design(run_id=RUN_ID, reason="too late")
+        self.assertEqual(error.exception.error_code, "design_restart_not_allowed")
 
     def test_the_whole_flow_with_step_review(self) -> None:
         mode = {"enabled": True, "review_input": False, "review_output": True}

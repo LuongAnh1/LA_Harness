@@ -25,6 +25,7 @@ from sdlc_harness.agents.execution.scope import (
     write_scope,
 )
 from sdlc_harness.agents.execution.turn import parse_test_disputes, parse_test_first, turn_packet
+from sdlc_harness.profiles.repo_profile import Command
 
 from tests._support import FIXTURES
 
@@ -211,6 +212,17 @@ def test_packet_gives_the_generate_command_only_to_the_task_that_owns_the_schema
     owner = "base" if schema in plan["base"]["files"] else "agent-1"
     assert 'argv `["npm", "run", "db:generate"]`' in packets[owner]
     assert "db:generate" not in packets["agent-1" if owner == "base" else "base"]
+
+
+def test_packet_names_the_checks_of_the_repository(plan):
+    checks = [("lint", Command(("npm", "run", "lint"), 60)), ("build", Command(("vite", "build"), 60, "web", (("MODE", "ci"),)))]
+    args = dict(mode="a", role="base", barrels=(), new_design_files=(), typecheck=["tsc"], unit=["vitest"], checks=checks)
+    code = turn_packet(plan, ["base"], **args)
+    tests = turn_packet(plan, ["base"], **args, test_first_step={"intents": [], "existing_tests": []})
+    for packet in (code, tests):
+        assert '- lint argv `["npm", "run", "lint"]`\n' in packet
+        assert '- build argv `["vite", "build"]` in `web` with environment `{"MODE": "ci"}`\n' in packet
+    assert "Run each one before you answer" in code and "once the code exists" in tests
 
 
 @pytest.mark.parametrize(("mode", "role", "expected"), [

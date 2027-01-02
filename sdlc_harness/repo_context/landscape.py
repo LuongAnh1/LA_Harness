@@ -3,8 +3,8 @@
 Design ghép tiền tố nơi gắn router với đường dẫn viết trực tiếp trong mã nguồn.
 Plan lần ngược nơi gắn module để tìm middleware đăng ký sau nó mà không chỉ định đường dẫn.
 
-    `_literal_route_anchors` → `_mount_prefixes` → `_join_route` → `_anchor`
-    `after_mount_middleware` → `_relative_import_targets` → `_declaring_module`"""
+    `_literal_route_anchors` → `_router_mounts` → `_mount_prefixes` → `_join_route` → `_anchor`
+    `after_mount_middleware` → `_router_mounts` → `_declared`"""
 
 from __future__ import annotations
 
@@ -12,28 +12,48 @@ import hashlib
 from pathlib import Path
 import posixpath
 import re
+from typing import NamedTuple
 
 
-
+_NAME = r"[A-Za-z_$][A-Za-z0-9_$]*"
 # Any receiver (app, router, plugin instance) registering a literal "/..." path is an HTTP route.
+# TypeScript may put types before the arguments: `router.put<{ id: string }>("/:id", update)`.
+# shortcut: chained `router.route("/x").get(list)` is not read, add it when a target repo writes routes that way.
 _LITERAL_ROUTE = re.compile(
-    r"\b[A-Za-z_$][A-Za-z0-9_$]*\.(get|post|put|patch|delete|options|head)"
-    r"\s*\(\s*([\"'`])(/[^\"'`\n]*)\2"
+    rf"\b({_NAME})\.(get|post|put|patch|delete|options|head|all)"
+    r"\s*(?:<[^()]*?>\s*)?\(\s*([\"'`])(/[^\"'`\n]*)\3"
 )
-# A router module mounted under a prefix: `x.use("/p", router)`, `x.route("/p", router)`
-# or `x.register(plugin, { prefix: "/p" })`.
-_MOUNT_PATH_FIRST = re.compile(
-    r"\.(?:use|route)\s*\(\s*([\"'`])(/[^\"'`\n]*)\1\s*,\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*[,)]"
+# Routers mounted with or without a prefix: `x.use("/p", auth, router)`, `x.use(router)`, `x.route("/p", router)`.
+_ARGUMENT = rf"{_NAME}(?:\.{_NAME})*(?:\([^()]*\))?"
+_MOUNT = re.compile(
+    rf"(?:\b({_NAME})|\))\s*\.(?:use|route)\s*\(\s*(?:([\"'`])(/[^\"'`\n]*)\2\s*,\s*)?"
+    rf"({_ARGUMENT}(?:\s*,\s*{_ARGUMENT})*)\s*,?\s*\)"
 )
-_MOUNT_PREFIX_OPTION = re.compile(
-    r"\.register\s*\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*\{[^}]*?\bprefix\s*:\s*([\"'`])(/[^\"'`\n]*)\2"
+# `x.register(plugin, { prefix: "/p" })`, `x.register(plugin)`.
+_REGISTER = re.compile(
+    rf"(?:\b({_NAME})|\))\s*\.register\s*\(\s*({_NAME})\s*"
+    r"(?:,\s*\{[^}]*?\bprefix\s*:\s*([\"'`])(/[^\"'`\n]*)\3)?"
 )
 # The clause excludes quotes so a side-effect import (`import "./x"`) never swallows the next statement.
 _RELATIVE_IMPORT = re.compile(r"import\s+(?:type\s+)?([^;\"'`]*?)\s*from\s*[\"'](\.{1,2}/[^\"']+)[\"']")
 _MAX_MOUNT_DEPTH = 8
 # Middleware registered without a path (`app.use(handler)`), e.g. Express error handlers.
 _PATHLESS_USE = re.compile(r"\.use\s*\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\)")
-_RELATIVE_REEXPORT = re.compile(r"export\s*\{([^}]*)\}\s*from\s*[\"'](\.{1,2}/[^\"']+)[\"']")
+_EXPORT_LIST = re.compile(r"export\s*\{([^}]*)\}(?:\s*from\s*[\"'](\.{1,2}/[^\"']+)[\"'])?")
+_EXPORT_DEFAULT = re.compile(rf"export\s+default\s+({_NAME})\s*(?:;|\n|$)")
+
+
+class _Mount(NamedTuple):
+    """Một chỗ gắn router. Ví dụ `app.use("/api/shared", sharedRouter)` trong index.ts."""
+
+    parent: str  # index.ts
+    receiver: str  # app
+    child: str  # sharing.ts
+    router: str  # sharedRouter; rỗng khi module con là một hàm nhận app, hoặc hàm tạo router
+    prefix: str  # /api/shared; rỗng khi gắn không kèm đường dẫn
+    end: int  # vị trí ngay sau lời gọi, để biết cái gì được đăng ký sau nó
+
+
 def _anchor(kind: str, component_id: str, path: str, *, symbol: str = "") -> dict[str, object]:
     canonical = f"{kind}\0{component_id}\0{path}\0{symbol}".encode("utf-8")
     return {
@@ -47,43 +67,80 @@ def _anchor(kind: str, component_id: str, path: str, *, symbol: str = "") -> dic
 
 
 def _literal_route_anchors(sources: dict[str, str], *, component_id: str) -> list[dict[str, object]]:
-    """Route anchors for literal paths, prefixed by every mount of the module that registers them."""
+    """Route anchors for literal paths, prefixed by every mount of the router that registers them."""
 
-    edges: list[tuple[str, str, str]] = []
-    for path, text in sources.items():
-        imports = _relative_import_targets(path, text, sources)
-        mounts = [(prefix, name) for _, prefix, name in _MOUNT_PATH_FIRST.findall(text)]
-        mounts += [(prefix, name) for name, _, prefix in _MOUNT_PREFIX_OPTION.findall(text)]
-        for prefix, name in mounts:
-            child = imports.get(name)
-            if child and child != path:
-                edges.append((path, child, prefix))
-    prefixes = _mount_prefixes(sources, edges)
+    mounts, _ = _router_mounts(sources)
     anchors: list[dict[str, object]] = []
     for path, text in sources.items():
-        for method, quote, route in _LITERAL_ROUTE.findall(text):
-            for prefix in prefixes[path]:
+        for router, method, quote, route in _LITERAL_ROUTE.findall(text):
+            for prefix in sorted(_mount_prefixes(mounts, path, router)):
                 full = _join_route(prefix, route)[:160]
                 anchors.append(_anchor("api_route", component_id, path, symbol=f"{method.upper()} {quote}{full}{quote}"))
     return anchors
 
 
-def _relative_import_targets(path: str, text: str, sources: dict[str, str]) -> dict[str, str]:
-    """Local binding name -> repo path of the relative module it comes from (only modules in ``sources``)."""
+def _router_mounts(sources: dict[str, str]) -> tuple[list[_Mount], dict[str, set[str]]]:
+    """Mọi chỗ gắn router, và tên các biến đăng ký route hoặc gắn router trong từng module.
 
-    targets: dict[str, str] = {}
+    Một module có thể có hai router gắn ở hai nơi khác nhau, nên phải theo từng biến chứ không theo file."""
+
+    calls, routers = {}, {}
+    for path, text in sources.items():
+        calls[path] = [(match.group(1) or "", match.group(3) or "", item.strip(), match.end()) for match in _MOUNT.finditer(text)
+                       for item in re.sub(r"\([^()]*\)", "", match.group(4)).split(",")]
+        calls[path] += [(match.group(1) or "", match.group(4) or "", match.group(2), match.end())
+                        for match in _REGISTER.finditer(text)]
+        routers[path] = ({call[0] for call in calls[path]} | {row[0] for row in _LITERAL_ROUTE.findall(text)}) - {""}
+    mounts = []
+    for path, text in sources.items():
+        imports = _relative_imports(path, text, sources)
+        for receiver, prefix, item, end in calls[path]:
+            if item in imports:
+                child, name = imports[item]
+                if routers[child]:  # module không đăng ký gì thì chỉ là middleware
+                    mounts.append(_Mount(path, receiver, child, name if name in routers[child] else "", prefix, end))
+            elif item in routers[path] and item != receiver:
+                mounts.append(_Mount(path, receiver, path, item, prefix, end))
+    return mounts, routers
+
+
+def _relative_imports(path: str, text: str, sources: dict[str, str]) -> dict[str, tuple[str, str]]:
+    """Local binding name -> (repo path of the module that declares it, its name there); only modules in ``sources``."""
+
+    targets: dict[str, tuple[str, str]] = {}
     for clause, spec in _RELATIVE_IMPORT.findall(text):
         target = _resolve_relative(path, spec, sources)
         if not target:
             continue
         default, _, named = clause.partition("{")
-        names = [default.strip().strip(",").strip()]
-        names += [item.strip().partition(" as ")[2].strip() or item.strip() for item in named.rstrip("}").split(",")]
-        for name in names:
-            name = name.removeprefix("type ").removeprefix("* as ").strip()
-            if re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]*", name):
-                targets[name] = target
+        default = default.strip().strip(",").strip()
+        names = [(default.removeprefix("* as ").strip(), "" if default.startswith("*") else "default")]
+        for item in named.rstrip("}").split(","):
+            exported, _, local = item.strip().removeprefix("type ").partition(" as ")
+            names.append((local.strip() or exported.strip(), exported.strip()))
+        for local, exported in names:
+            if re.fullmatch(_NAME, local):
+                targets[local] = _declared(target, exported, sources)
     return targets
+
+
+def _declared(module: str, name: str, sources: dict[str, str]) -> tuple[str, str]:
+    """Nơi khai báo thật của một tên được export, kèm tên biến ở đó.
+
+    Đi qua `export { x as name }`, `export { x as name } from "./y"` và `export default x`."""
+
+    for _ in range(_MAX_MOUNT_DEPTH):
+        listed = next(((local.strip(), spec) for clause, spec in _EXPORT_LIST.findall(sources[module]) for item in clause.split(",")
+                       for local, _, alias in [item.strip().partition(" as ")] if (alias.strip() or local.strip()) == name), None)
+        if listed is None:
+            default = _EXPORT_DEFAULT.search(sources[module]) if name == "default" else None
+            return module, default.group(1) if default else name
+        name, spec = listed
+        target = _resolve_relative(module, spec, sources) if spec else ""
+        if not target:
+            return module, name
+        module = target
+    return module, name
 
 
 def _resolve_relative(path: str, spec: str, sources: dict[str, str]) -> str:
@@ -111,13 +168,12 @@ def after_mount_middleware(
         for path in source_files
         if path.endswith((".ts", ".tsx", ".mts")) and (root / path).is_file()
     }
-    imports = {path: _relative_import_targets(path, text, sources) for path, text in sources.items()}
+    mounts, routers = _router_mounts(sources)
+    imports = {path: _relative_imports(path, text, sources) for path, text in sources.items()}
     mounted_by: dict[str, list[tuple[str, int]]] = {}
-    for path, text in sources.items():
-        for match in _MOUNT_PATH_FIRST.finditer(text):
-            child = imports[path].get(match.group(3), "")
-            if child and child != path:
-                mounted_by.setdefault(child, []).append((path, match.end()))
+    for mount in mounts:
+        if mount.child != mount.parent:
+            mounted_by.setdefault(mount.child, []).append((mount.parent, mount.end))
     result: dict[str, list[dict[str, object]]] = {}
     for start in files:
         found: list[dict[str, object]] = []
@@ -127,14 +183,14 @@ def after_mount_middleware(
             for parent, offset in parents:
                 text = sources[parent]
                 for use in _PATHLESS_USE.finditer(text, offset):
-                    module = imports[parent].get(use.group(1), "")
-                    if not module:
+                    module, name = imports[parent].get(use.group(1), ("", ""))
+                    if not module or name in routers[module]:  # a router mounted later is not a middleware
                         continue
                     entry = {
                         "registered_by": parent,
                         "line": text.count("\n", 0, use.start()) + 1,
                         "name": use.group(1),
-                        "path": _declaring_module(module, use.group(1), sources),
+                        "path": module,
                     }
                     if entry not in found:
                         found.append(entry)
@@ -147,41 +203,15 @@ def after_mount_middleware(
     return result
 
 
-def _declaring_module(module: str, name: str, sources: dict[str, str]) -> str:
-    """The module behind a barrel's `export { x as name } from "./y"` (one level), else `module`."""
+def _mount_prefixes(mounts: list[_Mount], path: str, router: str, seen: frozenset[tuple[str, str]] = frozenset()) -> set[str]:
+    """Mọi tiền tố của một router, tính từ app xuống. Không ai gắn nó thì tiền tố là rỗng."""
 
-    for clause, spec in _RELATIVE_REEXPORT.findall(sources.get(module, "")):
-        for item in clause.split(","):
-            local, _, alias = item.strip().partition(" as ")
-            if (alias.strip() or local.strip()) == name:
-                return _resolve_relative(module, spec, sources) or module
-    return module
-
-
-def _mount_prefixes(files: dict[str, str], edges: list[tuple[str, str, str]]) -> dict[str, tuple[str, ...]]:
-    incoming: dict[str, list[tuple[str, str]]] = {}
-    for parent, child, prefix in edges:
-        incoming.setdefault(child, []).append((parent, prefix))
-    resolved: dict[str, tuple[str, ...]] = {}
-
-    def resolve(path: str, seen: frozenset[str]) -> tuple[str, ...]:
-        if path in resolved:
-            return resolved[path]
-        if path not in incoming or path in seen or len(seen) >= _MAX_MOUNT_DEPTH:
-            return ("",)
-        result = tuple(
-            sorted(
-                {
-                    _join_route(parent_prefix, prefix)
-                    for parent, prefix in incoming[path]
-                    for parent_prefix in resolve(parent, seen | {path})
-                }
-            )
-        )
-        resolved[path] = result
-        return result
-
-    return {path: resolve(path, frozenset()) for path in files}
+    here = [mount for mount in mounts if mount.child == path]
+    here = [mount for mount in here if mount.router == router] or [mount for mount in here if not mount.router or not router]
+    if not here or (path, router) in seen or len(seen) >= _MAX_MOUNT_DEPTH:
+        return {""}
+    return {_join_route(parent, mount.prefix) if mount.prefix else parent for mount in here
+            for parent in _mount_prefixes(mounts, mount.parent, mount.receiver, seen | {(path, router)})}
 
 
 def _join_route(prefix: str, route: str) -> str:

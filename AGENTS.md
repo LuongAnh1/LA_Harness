@@ -144,7 +144,7 @@ python -m sdlc_harness.cli <action> --run-id $R --runtime-root "$SDLC_RUNTIME_RO
   chạy được), `answer-markdown-questions --answered-by owner --answer Q-n=...` (câu bỏ trống lấy phương án đề xuất; trả
   lời được cả câu agent đã tự chọn), `approve-checkpoint --checkpoint-id` (chỉ khi owner nói "duyệt"), `continue-run`,
   `rerun-qa [--from-commit]`, `rerun-qa-review`, `rerun-ux [--from-commit]`, `resume-execution`, `adjust-budget --budget-id
-  hoc_qa_repairs|hoc_integration_repairs|hoc_ux_repairs --limit N`, `restart-execution`, `restart-plan`,
+  hoc_qa_repairs|hoc_integration_repairs|hoc_ux_repairs --limit N`, `restart-execution`, `restart-plan`, `restart-design`,
   `acceptance-lane --resume|--restart-step N|--restart-baseline --reason ...`. Mỗi action ghi vào `state.recoveries`.
 - Harness tự đi hết các công đoạn tới điểm duyệt sau; `continue-run` chỉ để đi tiếp khi bị dừng hoặc bị ngắt. Dừng vì
   lỗi thì `resume-execution` (đọc cả lần dừng chỉ có trong sổ) rồi `continue-run`; SA/SQ làm lại bằng `rerun-qa` (epoch

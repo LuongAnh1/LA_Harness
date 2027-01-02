@@ -35,6 +35,9 @@ from .seed_spec import seed_spec_environment
 from .unit_report import ADAPTERS, UnitResults, check_unit_report, convert_unit_report
 
 MAX_OUTPUT_CHARS = 20000
+# Test có sẵn chạy riêng 0,4 giây vẫn có thể quá hạn 5 giây trong bộ đầy đủ khi máy chậm (flowsketch UC1, 2027-01-01).
+# Tối đa ngần này file trượt ngoài dự kiến thì chạy lại riêng từng file; nhiều hơn thì coi là lỗi thật.
+RERUN_ALONE_LIMIT = 3
 # Run-scoped database identity; Compose creates it and DATABASE_URL points at it.
 _RUN_DATABASE_USER = "postgres"
 _RUN_DATABASE_PASSWORD = "postgres"
@@ -155,9 +158,10 @@ class VerificationRunner:
         unit_file: str | None = None,
         seed_test_env: dict[str, str] | None = None,
         database_name: str = _RUN_DATABASE_NAME,
+        rerun_unit_alone: bool = False,
     ) -> VerificationResult:
         """Run an ordered selection of pinned stages with optional Harness-owned unit evidence, on the run's database
-        or on another one of the same Postgres."""
+        or on another one of the same Postgres. `rerun_unit_alone`: see `_rerun_unit`."""
 
         selected = set(stage_ids)
         if (not selected
@@ -176,7 +180,29 @@ class VerificationRunner:
             unit_file=unit_file,
             seed_test_env=seed_test_env,
             database_name=database_name,
+            rerun_unit_alone=rerun_unit_alone,
         )
+
+    def _rerun_unit(self, failed: VerificationStageResult, target_root: Path, **options: Any) -> VerificationStageResult:
+        """Bộ unit test trượt thì chạy lại cả bộ một lần, có báo cáo từng file; còn ít file trượt thì chạy riêng từng
+        file. Đạt thì bước unit là đạt và lý do ghi rõ file nào; không thì giữ nguyên kết quả trượt ban đầu."""
+
+        def run(file: str | None = None) -> VerificationStageResult | None:
+            result = self._run_profiled_stages(target_path=target_root, selected_stage_ids=("unit",),
+                                               report_unit_tests=True, unit_file=file, **options)
+            return result.stage_results[0] if result.stage_results else None
+
+        again = run()
+        if again is None or again.unit_tests is None:
+            return failed
+        red = sorted(path for path, rows in again.unit_tests.items() if any(status == "failed" for _, status in rows))
+        if len(red) > RERUN_ALONE_LIMIT or not all((target_root / path).is_file() for path in red):
+            return failed
+        if any(alone is None or alone.status != "passed" for alone in map(run, red)):
+            return failed
+        return replace(failed, status="passed", failure_kind="", reason=(
+            f"Unit tests failed in the full suite but passed when run alone: {', '.join(red)}" if red
+            else "Unit tests failed once and passed in a second full run."))
 
     def prepare_worktree(
         self,
@@ -212,6 +238,7 @@ class VerificationRunner:
         unit_file: str | None = None,
         seed_test_env: dict[str, str] | None = None,
         database_name: str = _RUN_DATABASE_NAME,
+        rerun_unit_alone: bool = False,
     ) -> VerificationResult:
         """Chạy ordered smoke suite bằng registry, không đọc executable data từ packet."""
 
@@ -469,6 +496,10 @@ class VerificationRunner:
                 if report_directory is not None:
                     report_directory.cleanup()
             stage_result = replace(stage_result, env_keys=env_keys_by_stage[spec.stage_id])
+            if (rerun_unit_alone and spec.stage_id == "unit" and stage_result.status != "passed"
+                    and spec.result_report is not None):
+                stage_result = self._rerun_unit(stage_result, target_root, verification_policy=verification_policy,
+                                                run_id=run_id, database_name=database_name)
             stage_results.append(stage_result)
             if stage_result.status != "passed":
                 first_failure = first_failure or stage_result

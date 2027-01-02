@@ -46,12 +46,13 @@ Acceptance criteria and implied obligations:
 
 {{REQUIREMENT}}
 
-Existing tests that a task may edit (the Harness attached each to the task of the units it imports):
+Tests that a task may edit. The Harness attached each existing test to the task of the units it imports. A test that
+the Design lists in a unit belongs to that unit's task and needs at least one `unit` intent:
 
 {{TESTS}}
 
-- Level `unit`: a unit test run at every merge. Its file is an existing unit test above, or a new file
-  {{NEW_UNIT_TEST}} placed next to a file `X.ts` / `X.tsx` that a unit lists in its Files.
+- Level `unit`: a unit test run at every merge. Its file is a unit test above, or another new file
+  {{NEW_UNIT_TEST}} placed next to a file `X.ts` / `X.tsx` that a unit lists in its Files{{UNIT_FOLDERS}}.
 - Level `api`: a whole-system check through HTTP and the database, without a browser, run once every group is merged.
 - Level `ui`: a whole-system check that drives the web pages in a browser (Playwright), run once every group is merged.
 - The file of an `api` or `ui` intent is an existing check file of the Design ({{CHECK_FILES}}), an existing e2e test
