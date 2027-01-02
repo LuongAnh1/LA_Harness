@@ -40,7 +40,7 @@ from .engine.e2e import integration_e2e_session, run_selected_tests
 from .qa.control import seed_argv
 from .agent_tools.seed_tool import seed_test_session
 from .qa.runtime import calibrate_browser, qa_group_session, qa_session
-from .ux.dossier import web_package
+from .ux.dossier import web_folders, web_package
 from .ux.runtime import acceptance_browser, ux_session
 from ..graph import node_for
 from .flow import run_hoc_execution
@@ -732,8 +732,9 @@ class HocExecutionWorkflow:
         design_files = {clean_path(path) for unit in design["units"] for path in unit["files"]}
         known_ids = set(_trace_ids(requirement)) | set(_trace_ids(design))
         known_ids.update(row["scenario"] for row in design.get("scenario_paths", []))
-        web_roots = ((state.get("profile_snapshot") or {}).get("resolved_component_roots") or {}).get("web", ())
-        ux_web_package = web_package(facts.get("package_dirs", ()), web_roots)
+        component_roots = (state.get("profile_snapshot") or {}).get("resolved_component_roots") or {}
+        package_dirs = facts.get("package_dirs", ())
+        ux_web_package = web_package(package_dirs, component_roots.get("web", ()))
         seed_session = None
         if seed_argv(policy):
             seed_session = partial(seed_test_session, store=self.store, run_id=run_id, verification_policy=policy)
@@ -770,7 +771,7 @@ class HocExecutionWorkflow:
             qa_session=partial(qa_session, store=self.store, run_id=run_id, verification_policy=policy),
             qa_group_session=partial(qa_group_session, store=self.store, run_id=run_id, verification_policy=policy)
             if config.get("qa_copies", self.settings.hoc_qa_copies) or _uses_sa(state) else None,
-            ux_web_package=ux_web_package,
+            ux_web_folders=web_folders(ux_web_package, package_dirs, component_roots) if ux_web_package is not None else (),
             ux_session=partial(ux_session, store=self.store, run_id=run_id, verification_policy=policy,
                                web_package=ux_web_package) if ux_web_package is not None else None,
         )

@@ -79,6 +79,14 @@ def test_web_package_matches_the_deepest_containing_directory():
     assert ux.web_package(["."], []) is None
 
 
+def test_web_folders_leave_out_the_other_parts_of_the_same_package():
+    roots = {"web": ["src"], "api": ["server"], "database": ["prisma"], "e2e": ["e2e"]}
+    assert ux.web_folders("", [""], roots) == ux.web_folders(".", ["."], roots) == ("src",)
+    assert ux.web_folders(".", ["."], {"web": ["src"]}) == (".",)
+    conduit = {"web": ["apps/web/src"], "api": ["apps/api/src"], "e2e": ["tests/e2e"]}
+    assert ux.web_folders("apps/web", ["", "apps/api", "apps/web"], conduit) == ("apps/web",)
+
+
 def test_ui_scope_uses_files_and_status_and_includes_styles_in_the_same_directory():
     editor = "apps/web/src/editor/Editor.tsx"
     panel = "apps/web/src/panel.tsx"
@@ -91,10 +99,10 @@ def test_ui_scope_uses_files_and_status_and_includes_styles_in_the_same_director
         {"id": "U-33", "status": "unchanged", "files": ["apps/web/src/home/Home.tsx"]},
     ]}
     files = [editor, styles, scss, "apps/web/src/home/home.css", "apps/web/src/editor/nested/deep.scss"]
-    assert ux.ui_scope(trace, "apps/web", files) == {
+    assert ux.ui_scope(trace, ["apps/web"], files) == {
         "units": {"U-31": [editor], "U-32": [panel]}, "files": sorted([editor, panel, styles, scss]),
     }
-    assert ux.ui_scope(trace, None, files) == {"units": {}, "files": []}
+    assert ux.ui_scope(trace, [], files) == {"units": {}, "files": []}
 
 
 def test_styles_and_affected_scenarios_include_shared_files():
@@ -102,8 +110,8 @@ def test_styles_and_affected_scenarios_include_shared_files():
     first, second = f"{web}/Editor.tsx", f"{web}/Profile.tsx"
     shared = f"{web}/styles.css"
     styles = [shared, f"{web}/a.module.css", f"{web}/b.scss"]
-    assert ux.style_files([*styles, first, f"{api}/style.css", "apps/web-old/style.css"], "apps/web") == sorted(styles)
-    assert ux.style_files(styles, None) == []
+    assert ux.style_files([*styles, first, f"{api}/style.css", "apps/web-old/style.css"], ["apps/web"]) == sorted(styles)
+    assert ux.style_files(styles, []) == []
     trace = {"units": [{"id": "U-1", "files": [first]}, {"id": "U-2", "files": [second]}], "scenario_paths": [
         {"scenario": "SC-1", "units": ["U-1"]}, {"scenario": "SC-2", "units": ["U-2"]},
         {"scenario": "SC-3", "units": ["U-1", "U-2"]},

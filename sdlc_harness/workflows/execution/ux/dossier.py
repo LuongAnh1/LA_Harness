@@ -23,7 +23,7 @@ from urllib.parse import urlsplit
 
 from ..engine.merge_queue import _commit_sha, _git, _paths, _preview_index
 from ....agents.execution.qa import QA_LOCAL
-from ....agents.execution.ux import in_web_package
+from ....agents.execution.ux import in_web_folders
 from ....core.errors import HarnessError
 from ....repo_context.plan_facts import clean_path, package_of
 from ..qa import evidence as hoc_qa
@@ -136,14 +136,23 @@ def web_package(package_dirs, web_roots) -> str | None:
     return next((directory for directory in directories if roots and directory in {"", "."}), None)
 
 
-def ui_scope(design_trace, web_package, repo_files) -> dict:
-    if web_package is None:
-        return {"units": {}, "files": []}
-    prefix = "" if web_package in {"", "."} else web_package + "/"
+def web_folders(package, package_dirs, component_roots) -> tuple[str, ...]:
+    """Vùng agent UX được sửa: cả gói npm của web, ví dụ `apps/web`.
+
+    Gói đó chứa cả thành phần khác, ví dụ repo chỉ có một `package.json` cho cả `server` và `src`, thì chỉ lấy các thư mục
+    web ghi trong hồ sơ repo (`src`)."""
+
+    root = "" if package == "." else package
+    shared = any(package_of(folder, package_dirs) == root
+                 for name, folders in component_roots.items() if name != "web" for folder in folders)
+    return tuple(component_roots["web"]) if shared else (package,)
+
+
+def ui_scope(design_trace, web_folders, repo_files) -> dict:
     units = {}
     for unit in design_trace.get("units", []):
         if unit.get("status") in {"new", "modify"}:
-            files = sorted({file for file in unit.get("files", []) if file.startswith(prefix)})
+            files = sorted({file for file in unit.get("files", []) if in_web_folders(file, web_folders)})
             if files:
                 units[unit["id"]] = files
     files = {file for unit_files in units.values() for file in unit_files}
@@ -152,8 +161,8 @@ def ui_scope(design_trace, web_package, repo_files) -> dict:
     return {"units": units, "files": sorted(files)}
 
 
-def style_files(repo_files, web_package) -> list[str]:
-    return sorted({file for file in repo_files if file.endswith((".css", ".scss")) and in_web_package(file, web_package)})
+def style_files(repo_files, web_folders) -> list[str]:
+    return sorted({file for file in repo_files if file.endswith((".css", ".scss")) and in_web_folders(file, web_folders)})
 
 
 def working_changes(root: Path, base: str) -> set[str]:

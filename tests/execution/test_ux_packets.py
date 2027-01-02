@@ -77,7 +77,7 @@ def test_acceptance_review_rejects_legacy_header_and_packets_request_kind():
     with pytest.raises(ValueError, match="Kind"):
         parse_ux_review(review(FINDING), acceptance=True, **CONTEXT)
     text = review_packet("evidence.md", web_url="http://localhost", ax=[], guidance=PurePosixPath("guide.mjs"),
-                            acceptance=True)
+                         web_folders=["src"], acceptance=True)
     assert "| UX-n | Kind | Page |" in text and "Behavior proposals go only to the owner" in text
 
 
@@ -154,22 +154,22 @@ def test_file_gate_allows_ux_and_ax_in_web_including_unit_tests():
                                   ("UX-1", "fixed", f"{errors_file}, {WEB_TEST}, {unchanged}", ""),
                                   ("UX-2", "rejected", unlisted, "Conflict with AC-1")),
                              ax_ids=["AX-1"], ux_ids=["UX-1", "UX-2"])
-    issues = check_ux_files([FILE, api_file, errors_file, WEB_TEST, unlisted], rows, web_package="apps/web",
+    issues = check_ux_files([FILE, api_file, errors_file, WEB_TEST, unlisted], rows, web_folders=["apps/web"],
                             e2e_folder="tests/e2e")
     assert {(issue["code"], issue["file"]) for issue in issues} == {
         ("UX1", api_file), ("UX3", unlisted), ("UX3", unchanged),
     }
 
 
-@pytest.mark.parametrize("web_package", ["apps/web", "."])
-def test_file_gate_lets_ux_adapt_journeys_and_browser_specs_only(web_package):
+@pytest.mark.parametrize("folder", ["apps/web", "src", "."])
+def test_file_gate_lets_ux_adapt_journeys_and_browser_specs_only(folder):
     # owner 2026-12-01: ux adapts the journeys and tests/e2e specs its UI change breaks, nothing else of tests/
     allowed = ["tests/qa/sc-1.qa.ts", "tests/e2e/editor.spec.ts"]
-    refused = ["tests/qa/helpers.ts", "docs/sdlc-local/qa/harness.ts" if web_package == "." else "apps/api/src/x.ts"]
+    refused = ["tests/qa/helpers.ts", "docs/sdlc-local/qa/harness.ts" if folder == "." else "apps/api/src/x.ts", "server/router.ts"]
     rows = parse_ux_fixes(fixes(("AX-1", "fixed", ", ".join(allowed + refused), "")), ax_ids=["AX-1"], ux_ids=[])
-    issues = check_ux_files(allowed + refused, rows, web_package=web_package, e2e_folder="tests/e2e")
+    issues = check_ux_files(allowed + refused, rows, web_folders=[folder], e2e_folder="tests/e2e")
     assert sorted(issue["file"] for issue in issues if issue["code"] == "UX1") == sorted(
-        file for file in refused if web_package != "." or file.startswith("tests/qa/"))
+        file for file in refused if folder != "." or file.startswith("tests/qa/"))
     assert all(ux_test(file, "tests/e2e") for file in allowed)
     assert not any(ux_test(file, "tests/e2e") for file in refused) and not ux_test(allowed[1], "checks/browser")
 
@@ -244,7 +244,7 @@ def test_packets_carry_web_evidence_and_self_check_instructions():
     url = "http://localhost:5179"
     guidance = PurePosixPath("D:/tools/qa-tools/node_modules/modern-web-guidance/skills/modern-web-guidance/modern-web.mjs")
     cli = f'node "{guidance}"'
-    packet = review_packet(view, web_url=url, ax=[AX], guidance=guidance)
+    packet = review_packet(view, web_url=url, ax=[AX], guidance=guidance, web_folders=["src", "ui"])
     assert "review the web code as well: go through each element in scope" in packet
     assert f'`{cli} search "<query>"`' in packet and f'`{cli} retrieve "<id>"`' in packet
     for phrase in (view, url, "view_image", "from its markers, its aria and the step title", "ui-ux-pro-max", "AX-1", "Do not repeat them as UX-n",
@@ -254,17 +254,18 @@ def test_packets_carry_web_evidence_and_self_check_instructions():
                    "the app's overall visual style", "API or database"):
         assert phrase in packet
     # owner 2026-12-27: the reviewer is told how the data on the images was made, in both looks, and so is the agent
+    assert "a change outside `src` or `ui`, such as in the API" in packet
     data = "with the values people normally enter"
     source = "The journey of a step (tests/qa/sc-<n>.qa.ts) shows how its values are built"
     assert data in packet and source in packet
-    lane = review_packet(view, web_url=url, ax=[AX], guidance=guidance, acceptance=True)
+    lane = review_packet(view, web_url=url, ax=[AX], guidance=guidance, web_folders=["src"], acceptance=True)
     assert data in lane and "tests/qa" not in lane  # the lane keeps its tests private
     assert "\n@'\n## UX findings\n| UX-n | Page | Step | Shot | Problem | Proposal |" in packet
     assert "## Outside web\n| Page | Problem |" in packet
     assert f"\n'@ | python {QA_SELF_CHECK} reviewer-ux --ux-review -\n" in packet
 
     findings, _ = parse_ux_review(review(FINDING), **CONTEXT)
-    packet = fix_packet(view, ax=[AX], findings=findings, web_package="apps/web",
+    packet = fix_packet(view, ax=[AX], findings=findings, web_folders=["apps/web"],
                            ac_web={"SC-1": {"AC-1": "Save draft button"}}, web_url=url,
                            checks=["npm run typecheck", "npm run test:unit"], guidance=guidance,
                            journeys="npx.cmd playwright test <spec files> --config qa.config.ts",
@@ -273,7 +274,7 @@ def test_packets_carry_web_evidence_and_self_check_instructions():
     assert data in packet and "looks worse" not in packet and "look worse to suit an unusual test value" in packet
     assert f'`{cli} search "<query>"`' in packet and "where the skill says npx" in packet
     for phrase in (view, url, "AX-1 serious listitem", ".errors > li", "desktop, phone", "SC-1-T1-S1", "Use a list",
-                   AX["html"], "UX-1", FINDING[-1], "For an AX-n or UX-n", "any file of the web package",
+                   AX["html"], "UX-1", FINDING[-1], "For an AX-n or UX-n", "any file under `apps/web`",
                    "including its unit tests", "Never redesign a page", "Save draft button",
                    "react_*", "lighthouse_audit", "ui-ux-pro-max", "npm run typecheck",
                    "npm run test:unit", "--ux-fixes", "## UX fixes",

@@ -170,7 +170,7 @@ def _check_ux(root: Path, mode: str, text: str) -> list[str]:
         if mode == "ux_fixes":
             rows = parse_ux_fixes(text, ax_ids=data["ax_ids"], ux_ids=data["ux_ids"])
             changed = hoc_ux.working_changes(root, data["round_base"]) if "round_base" in data else _changed(root)
-            issues = check_ux_files(changed, rows, web_package=data["web_package"], e2e_folder=data["e2e_folder"],
+            issues = check_ux_files(changed, rows, web_folders=data["web_folders"], e2e_folder=data["e2e_folder"],
                                               acceptance=data.get("acceptance", False))
             return [f"{issue['code']} {issue['file']}: {issue['detail']}" for issue in issues]
         review = {"pages": data["pages"], "steps_by_page": data["steps"], "acceptance": data.get("acceptance", False)}

@@ -167,7 +167,7 @@ class _UxStage:
         log = self.ctx.store.artifact_path(self.ctx.run_id, f"codex_{role}_{uuid4().hex}_mcp.log")
         return session["mcp"](role, log)
 
-    def _ux_review(self, step, view, dossier, head, web_package):
+    def _ux_review(self, step, view, dossier, head, web_folders):
         previous = self._ux_step("UxReview", step)
         if previous:
             return previous
@@ -179,8 +179,8 @@ class _UxStage:
         role = "reviewer-ux"
         with staged_qa_files(self.h), self.ctx.ux_session(self.h) as session:
             packet = review_packet(view, web_url=session["web_url"], ax=dossier["ax"],
-                                              guidance=session["guidance"], acceptance=self._uses_sa,
-                                              changes=f"git diff {self.record['approval_commit']} HEAD -- {web_package or '.'}"
+                                              guidance=session["guidance"], web_folders=web_folders, acceptance=self._uses_sa,
+                                              changes=f"git diff {self.record['approval_commit']} HEAD -- {' '.join(folder or '.' for folder in web_folders)}"
                                               if self.ctx.ux_light else None)
             reply, (findings, outside) = self._formatted(
                 self.actors["integration"], role, self.h, "ux_review", packet,
@@ -225,7 +225,7 @@ class _UxStage:
         return self._ux_event("UxCommit", step=step, head=head, sha=head if files else None,
                               rows=checked["rows"], files=files)
 
-    def _ux_fix(self, step, head, round_base, view, ax, findings, ac_web, web_package, feedback):
+    def _ux_fix(self, step, head, round_base, view, ax, findings, ac_web, web_folders, feedback):
         committed = self._ux_step("UxCommit", step)
         if committed:
             return committed
@@ -239,7 +239,7 @@ class _UxStage:
                 if git._head_without_merge(self.h) != head:
                     raise _Stopped(f"H moved before the UX turn {turn}")
                 try:
-                    checked = self._ux_check_turn(turn, head, round_base, view, ax, findings, ac_web, web_package, feedback)
+                    checked = self._ux_check_turn(turn, head, round_base, view, ax, findings, ac_web, web_folders, feedback)
                 except ValueError as exc:
                     self._ux_event("UxTurnChecked", step=turn, status="invalid", reason=str(exc))
                     raise _Stopped(f"Invalid UX fixes after the format retry: {exc}") from exc
@@ -253,13 +253,13 @@ class _UxStage:
                 raise _Stopped(f"UX turn fix budget exhausted at {step}: {feedback}")
             attempt += 1
 
-    def _ux_check_turn(self, turn, head, round_base, view, ax, findings, ac_web, web_package, feedback):
+    def _ux_check_turn(self, turn, head, round_base, view, ax, findings, ac_web, web_folders, feedback):
         answer = self._ux_step("UxFixAnswer", turn)
         locks = self._test_first_locks()
         if answer is None:
             ids = {"ax_ids": [row["id"] for row in ax], "ux_ids": [row["id"] for row in findings]}
             tests = self.ctx.verification_policy.profile.browser_tests
-            facts = {**ids, "web_package": web_package, "e2e_folder": tests.folder}
+            facts = {**ids, "web_folders": web_folders, "e2e_folder": tests.folder}
             if self._uses_sa:
                 facts["acceptance"] = True
             if round_base != head:
@@ -268,7 +268,7 @@ class _UxStage:
             # the whole QA fixture and config: ux runs the journeys it adapts (owner 2026-12-01)
             with staged_qa_files(self.h, None if self._uses_sa else tests), self.ctx.ux_session(self.h) as session:
                 packet = fix_packet(
-                    view, ax=ax, findings=findings, web_package=web_package, ac_web=ac_web, web_url=session["web_url"],
+                    view, ax=ax, findings=findings, web_folders=web_folders, ac_web=ac_web, web_url=session["web_url"],
                     checks=[shell_join(self.commands[stage]) for stage in ("typecheck", "unit", *dict(self.repo_checks))],
                     guidance=session["guidance"],
                     journeys=e2e_command(QA_CONFIG),
@@ -296,7 +296,7 @@ class _UxStage:
             raise _Stopped(f"The UX agent moved H during {turn}")
         files = sorted(row[3:] for row in git._paths(git._status(self.h)))
         changes = hoc_ux.working_changes(self.h, round_base) if round_base != head else files
-        issues = check_ux_files(changes, answer["rows"], web_package=web_package, acceptance=self._uses_sa,
+        issues = check_ux_files(changes, answer["rows"], web_folders=web_folders, acceptance=self._uses_sa,
                                 e2e_folder=self.ctx.verification_policy.profile.browser_tests.folder)
         if issues:
             return self._ux_event("UxTurnChecked", step=turn, status="rejected", issues=issues)
@@ -317,9 +317,9 @@ class _UxStage:
                               gate=asdict(gate), rows=answer["rows"],
                               **({"test_disputes": list(disputes.values())} if disputes else {}))
 
-    def _ux_after(self, step, before, packets_by_sc, view, ax, findings, ac_web, web_package, feedback, qa, groups):
+    def _ux_after(self, step, before, packets_by_sc, view, ax, findings, ac_web, web_folders, feedback, qa, groups):
         if self._uses_sa:
-            return self._ux_after_lane(step, before, packets_by_sc, view, ax, findings, ac_web, web_package, feedback)
+            return self._ux_after_lane(step, before, packets_by_sc, view, ax, findings, ac_web, web_folders, feedback)
         head = base = before["head"]
         attempt = 0
         browser_specs = self.ctx.verification_policy.profile.browser_tests.folder + "/"
@@ -327,7 +327,7 @@ class _UxStage:
         while True:
             turn = step if attempt == 0 else f"{step}-repair-{attempt}"
             start = head
-            commit = self._ux_fix(turn, head, base, view, ax, findings, ac_web, web_package, feedback)
+            commit = self._ux_fix(turn, head, base, view, ax, findings, ac_web, web_folders, feedback)
             head = commit["head"]
             same_app = all(file.startswith(browser_specs) for file in git._changed(self.h, start, head))
             if attempt and after["status"] == "passed" and same_app:
@@ -373,12 +373,12 @@ class _UxStage:
                 repair = self._ux_reserve("UxRepairStarted", repair_step, cost=1, scope="verification", feedback=feedback)
             feedback = repair["feedback"]
 
-    def _ux_after_lane(self, step, before, packets_by_sc, view, ax, findings, ac_web, web_package, feedback):
+    def _ux_after_lane(self, step, before, packets_by_sc, view, ax, findings, ac_web, web_folders, feedback):
         head = base = before["head"]
         attempt = 0
         while True:
             turn = step if not attempt else f"{step}-repair-{attempt}"
-            commit = self._ux_fix(turn, head, base, view, ax, findings, ac_web, web_package, feedback)
+            commit = self._ux_fix(turn, head, base, view, ax, findings, ac_web, web_folders, feedback)
             head = commit["head"]
             pipeline = self._pipeline(turn + "-pipeline")
             if pipeline["status"] == "passed":
@@ -507,8 +507,8 @@ class _UxStage:
         if sq["status"] != "passed" or sq["issues"]:
             raise _Stopped(f"SU needs passing {stage} evidence")
         self._save(ux_base_head=sq["head"])
-        web_package = self.ctx.ux_web_package
-        if web_package is None or self.ctx.ux_session is None:
+        web_folders = self.ctx.ux_web_folders
+        if not web_folders or self.ctx.ux_session is None:
             raise _Stopped("SU needs a pinned web package and UX service session")
         packets_by_sc = sq["scenarios"]
         if self._uses_sa:
@@ -520,7 +520,7 @@ class _UxStage:
             ac_web = {sc: {ac["id"]: ac["web"] for ac in packet["acs"] if ac.get("web")} for sc, packet in qa.items()}
         start = self.record.get("ux_start_head", sq["head"])
         repo_files = git._paths(git._git(self.h, "ls-tree", "-rz", "--name-only", start).stdout)
-        scope = hoc_ux.ui_scope(self.ctx.design_trace, web_package, repo_files)
+        scope = hoc_ux.ui_scope(self.ctx.design_trace, web_folders, repo_files)
         if self._uses_sa:
             before_run, before, _ = self._ux_acceptance(f"{prefix}-before", packets_by_sc, start, tag="before")
         else:
@@ -528,7 +528,7 @@ class _UxStage:
         if before["status"] != "passed" or before["issues"]:
             raise _Stopped(f"SU before evidence is inconclusive at {start}: {before['issues']}")
         view, initial = self._ux_dossier(f"{prefix}-before", before, scope, ac_web)
-        review = self._ux_review(f"{prefix}-review", view, initial, before["head"], web_package)
+        review = self._ux_review(f"{prefix}-review", view, initial, before["head"], web_folders)
         behavior = [row for row in review["findings"] if row.get("kind") == "behavior"]
         findings = [row for row in review["findings"] if row.get("kind") != "behavior"]
         all_findings = findings.copy()
@@ -542,7 +542,7 @@ class _UxStage:
             if number > 1:
                 view, _ = self._ux_dossier(step + "-input", before, scope, ac_web)
             commit, after_run, after = self._ux_after(
-                step, before, packets_by_sc, view, ax, findings, ac_web, web_package, feedback, qa, groups,
+                step, before, packets_by_sc, view, ax, findings, ac_web, web_folders, feedback, qa, groups,
             )
             ax_after, _ = hoc_ux.axe_items(after)
             next_ux_number = max((int(row["id"][3:]) for row in (*all_findings, *behavior)), default=0) + 1

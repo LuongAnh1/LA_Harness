@@ -102,7 +102,7 @@ class HocExecutionContext:
     ux_enabled: bool = False
     ux_light: bool = False
     ux_session: Callable[[Path], AbstractContextManager[dict]] | None = None
-    ux_web_package: str | None = None
+    ux_web_folders: tuple[str, ...] = ()  # vùng agent UX được sửa, xem `web_folders` trong `ux/dossier.py`
     test_first: bool = False
     acceptance_target: int | None = None
     acceptance_runner: Callable[..., dict] | None = None

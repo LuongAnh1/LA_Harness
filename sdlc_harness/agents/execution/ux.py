@@ -71,7 +71,11 @@ def _test_data(acceptance) -> str:
             "it makes content overlap, get cut off or become unusable.")
 
 
-def review_packet(view_md, *, web_url, ax, guidance, role="reviewer-ux", acceptance=False, changes=None) -> str:
+def _web_area(web_folders) -> str:
+    return " or ".join(f"`{folder or '.'}`" for folder in web_folders)
+
+
+def review_packet(view_md, *, web_url, ax, guidance, web_folders, role="reviewer-ux", acceptance=False, changes=None) -> str:
     findings = _frame("UX findings", UX_FINDINGS_WITH_KIND if acceptance else UX_FINDINGS)
     outside = _frame("Outside web", OUTSIDE_WEB)
     return "\n".join([
@@ -96,7 +100,7 @@ def review_packet(view_md, *, web_url, ax, guidance, role="reviewer-ux", accepta
         "Do not repeat them as UX-n. Give each UX-n a concrete problem and proposal. Use no severity. "
         "Number findings UX-1, UX-2 and so on, with Shot desktop or phone.",
         *([_KINDS] if acceptance else []),
-        "Report problems whose fix needs a change outside the web package, such as in the API or database, "
+        f"Report problems whose fix needs a change outside {_web_area(web_folders)}, such as in the API or database, "
         "only under Outside web. Include both headings and tables even when empty.", "",
         *_review_check(role, "--ux-review", [*findings, "<your rows>", "", *outside, "<your rows>"]),
         "", *findings, "", *outside,
@@ -119,7 +123,7 @@ def _finding_lines(findings):
             f"{row['problem']} Proposal: {row['proposal']}" for row in findings]
 
 
-def fix_packet(view_md, *, ax, findings, web_package, ac_web, web_url, checks, guidance, journeys, browser_specs,
+def fix_packet(view_md, *, ax, findings, web_folders, ac_web, web_url, checks, guidance, journeys, browser_specs,
                e2e_folder, acceptance=False) -> str:
     draft = answer_draft("ux")
     return "\n".join([
@@ -129,7 +133,7 @@ def fix_packet(view_md, *, ax, findings, web_package, ac_web, web_url, checks, g
         "the react_* tools and check accessibility fixes with lighthouse_audit.",
         "Load ui-ux-pro-max and make targeted changes to the elements cited in the findings. " + _DESIGN_LIMIT,
         _guidance(guidance),
-        f"Fix every AX-n. For an AX-n or UX-n, you may edit any file of the web package `{web_package}`, "
+        f"Fix every AX-n. For an AX-n or UX-n, you may edit any file under {_web_area(web_folders)}, "
         "including its unit tests, and the web parts of the tests named below. Edit nothing else.",
         "Fix or reject every UX-n with evidence. Reject a proposal that contradicts an AC's web text, the Design "
         "or another page, or that makes ordinary data look worse to suit an unusual test value.",
@@ -287,9 +291,9 @@ def _repo_path(text):
     return parts.as_posix()
 
 
-def in_web_package(file, web_package) -> bool:
+def in_web_folders(file, web_folders) -> bool:
     path = _repo_path(file)
-    return bool(path and web_package is not None and (web_package in {"", "."} or path.startswith(web_package + "/")))
+    return bool(path) and any(folder in {"", "."} or path.startswith(folder + "/") for folder in web_folders)
 
 
 def parse_ux_fixes(answer, *, ax_ids, ux_ids):
@@ -324,7 +328,7 @@ def ux_test(file, e2e_folder) -> bool:
     return bool(JOURNEY.fullmatch(path)) or path.startswith(e2e_folder + "/")
 
 
-def check_ux_files(changed, rows, *, web_package, e2e_folder, acceptance=False):
+def check_ux_files(changed, rows, *, web_folders, e2e_folder, acceptance=False):
     changed = set(changed)
     listed = {file for row in rows for file in row["files"]}
     fixed = {file for row in rows if row["status"] == "fixed" for file in row["files"]}
@@ -335,9 +339,9 @@ def check_ux_files(changed, rows, *, web_package, e2e_folder, acceptance=False):
             issues.append({"code": "UX1", "file": file, "detail": "The acceptance lane owns journey verification"})
         elif normalized.startswith("tests/qa/") and not ux_test(file, e2e_folder):
             issues.append({"code": "UX1", "file": file, "detail": "Only tests/qa/sc-<n>.qa.ts journeys may change"})
-        elif not (in_web_package(file, web_package) or ux_test(file, e2e_folder)):
+        elif not (in_web_folders(file, web_folders) or ux_test(file, e2e_folder)):
             issues.append({"code": "UX1", "file": file,
-                           "detail": f"File is outside the web package {web_package}, the journeys and {e2e_folder}"})
+                           "detail": f"File is outside {_web_area(web_folders)}, the journeys and {e2e_folder}"})
         if file not in fixed:
             issues.append({"code": "UX3", "file": file, "detail": "No fixed row lists this changed file"})
     issues += [{"code": "UX3", "file": file, "detail": "Listed in UX fixes but did not change"}

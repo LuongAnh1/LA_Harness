@@ -1391,7 +1391,7 @@ def test_ux_self_check_fixes_reads_draft_and_runs_scope_gate_on_changed_files(tm
     check = tmp_path / UX_CHECK
     check.parent.mkdir(parents=True)
     path = "apps/web/src/pages/ArticlePage.test.tsx"
-    check.write_text(json.dumps({"ax_ids": [], "ux_ids": ["UX-1"], "web_package": "apps/web",
+    check.write_text(json.dumps({"ax_ids": [], "ux_ids": ["UX-1"], "web_folders": ["apps/web"],
                                  "e2e_folder": "tests/e2e"}), encoding="utf-8")
     draft = check.with_name("answer-ux.md")
     draft.write_text(f"## UX fixes\n| ID | Status | Files | Evidence |\n| --- | --- | --- | --- |\n"

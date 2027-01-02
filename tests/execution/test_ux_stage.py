@@ -49,8 +49,8 @@ AX = {"id": "listitem", "impact": "serious", "help": "Use a list", "helpUrl": "h
 def test_sa_keeps_sq_journeys_out_of_the_su_write_scope():
     files = ["tests/qa/sc-1.qa.ts", "tests/e2e/editor.spec.ts"]
     rows = [{"files": files, "status": "fixed"}]
-    assert not check_ux_files(files, rows, web_package=WEB, e2e_folder="tests/e2e")
-    issues = check_ux_files(files, rows, web_package=WEB, e2e_folder="tests/e2e", acceptance=True)
+    assert not check_ux_files(files, rows, web_folders=[WEB], e2e_folder="tests/e2e")
+    issues = check_ux_files(files, rows, web_folders=[WEB], e2e_folder="tests/e2e", acceptance=True)
     assert [(issue["file"], issue["code"]) for issue in issues] == [(files[0], "UX1")]
 
 
@@ -157,7 +157,7 @@ def make_su(workspace, monkeypatch):
         ctx = replace(ctx, worker=SimpleNamespace(turn=turn), qa_enabled=True, requirement_trace=sq.REQ,
                       design_trace=DESIGN, design_markdown=sq.MARKDOWN, qa_runner=runner, ux_enabled=enabled,
                       qa_source_checker=lambda _, files: {file: [] for file in files}, ux_session=session,
-                      ux_web_package=WEB, database_reset=state.resets.append)
+                      ux_web_folders=(WEB,), database_reset=state.resets.append)
         ctx.pipeline_runner.failures = list(pipeline)
         monkeypatch.setattr(hoc_ux, "axe_script", lambda where: where / "axe.js")
         monkeypatch.setattr(hoc_ux, "label_shots", lambda e, r, tag: labels.append((tag, e["head"])))
